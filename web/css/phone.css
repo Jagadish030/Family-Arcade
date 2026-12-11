@@ -1,0 +1,128 @@
+/* Family Arcade phone controller. Built to be used without looking: huge targets, strong press feedback. */
+html,body{touch-action:manipulation;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+body{background-color:var(--board);background-image:var(--halftone);background-size:7px 7px;--me:#ffb000;--me-fg:#111}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.view{position:absolute;inset:0;display:flex;flex-direction:column;padding:16px 18px calc(18px + env(safe-area-inset-bottom));overflow:hidden;animation:vIn .32s var(--ease) both}
+@keyframes vIn{from{opacity:0;transform:translateY(14px)}}
+.scroll{overflow-y:auto;-webkit-overflow-scrolling:touch;flex:1;margin:0 -18px;padding:0 18px 12px}
+
+/* ---- top bar ---- */
+.bar{display:flex;align-items:center;gap:10px;min-height:48px;margin-bottom:12px;flex:none}
+.me{display:flex;align-items:center;gap:8px;background:var(--paper);color:var(--ink);border:3px solid var(--ink);padding:4px 12px 4px 5px;font:700 17px var(--ui);max-width:58%}
+.me span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me .crown{color:#b37a00;flex:none}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--green);border:2px solid var(--ink);flex:none}
+.dot.bad{background:var(--red);animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.3}}
+.bar .sp{flex:1}
+.ibtn{width:48px;height:48px;display:grid;place-items:center;background:var(--paper);color:var(--ink);border:3px solid var(--ink);flex:none}
+.ibtn:active{background:var(--gold)}
+
+/* ---- lettering ---- */
+.title{font:400 40px/1 var(--display);color:var(--gold);text-shadow:3px 3px 0 var(--pink)}
+.h2{font:400 30px/1.05 var(--display);color:var(--gold);text-shadow:2px 2px 0 var(--pink)}
+.lead{font:500 17px/1.45 var(--ui);color:var(--on-board)}
+.small{font:600 14px/1.4 var(--ui);color:var(--on-board-2);letter-spacing:.02em}
+.label{font:700 13px var(--ui);letter-spacing:.14em;text-transform:uppercase;color:var(--on-board-2)}
+
+/* ---- press buttons: an ink layer under the paper face; pressing seats the face onto it ---- */
+.pb{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;min-height:60px;padding:10px 18px;background:var(--paper);color:var(--ink);border:4px solid var(--ink);font:400 24px/1 var(--display);box-shadow:5px 5px 0 var(--ink);transition:transform .06s,box-shadow .06s,background .15s}
+.pb:active,.pb.down{transform:translate(4px,4px);box-shadow:1px 1px 0 var(--ink)}
+.pb.gold{background:var(--gold)}.pb.pink{background:var(--pink);color:var(--paper)}.pb.green{background:var(--green)}.pb.red{background:var(--red);color:var(--paper)}
+.pb[disabled]{opacity:.45;pointer-events:none}
+.pb small{font:700 13px var(--ui);letter-spacing:.1em;text-transform:uppercase}
+
+/* ---- inputs ---- */
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.inp{height:58px;background:var(--paper);color:var(--ink);border:4px solid var(--ink);padding:0 14px;font:600 22px var(--ui);outline:none;border-radius:0;width:100%}
+.inp:focus{background:#fff8e6;box-shadow:0 0 0 3px var(--gold)}
+.code{letter-spacing:.5em;text-transform:uppercase;font:400 32px var(--display);text-align:center;padding-left:.5em}
+.err{color:#fff;background:var(--red);border:3px solid var(--ink);padding:8px 12px;font:600 15px var(--ui);margin-bottom:12px}
+
+/* ---- join ---- */
+.join .hero{display:flex;align-items:center;gap:12px;margin:8px 0 18px}
+.join .hero svg{width:76px;height:76px;flex:none}
+.join .hero .title{font-size:44px}
+.join .how{margin-top:26px;display:grid;gap:10px;background:var(--paper);color:var(--ink);border:4px solid var(--ink);box-shadow:5px 5px 0 var(--pink);padding:14px 14px 14px 12px}
+.join .how div{display:flex;gap:10px;align-items:flex-start}
+.join .how .small{color:var(--paper-ink);font-size:15px}
+.join .how b{flex:none;width:26px;height:26px;display:grid;place-items:center;background:var(--gold);color:var(--ink);border:2px solid var(--ink);font:400 15px var(--display)}
+
+/* ---- game list (host) ---- */
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 10px;padding:2px 18px 6px;flex:none;scrollbar-width:none}
+.chip{flex:none;padding:8px 14px;background:transparent;border:3px solid var(--paper);color:var(--paper);font:700 15px var(--ui)}
+.chip.on{background:var(--paper);color:var(--ink)}
+.glist{display:grid;gap:10px}
+.grow{display:flex;align-items:center;gap:12px;background:var(--ink-c,#e4007c);border:4px solid var(--ink);padding:6px 12px 6px 6px;text-align:left;box-shadow:4px 4px 0 var(--ink)}
+.grow:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--ink)}
+.grow .med{width:58px;height:58px;border-radius:50%;background:var(--paper);border:3px solid var(--ink);display:grid;place-items:center;flex:none}
+.grow .med svg{width:40px;height:40px}
+.grow .tx{flex:1;min-width:0;background:var(--ink);color:var(--paper);padding:6px 10px 5px}
+.grow .tx b{display:block;font:400 21px/1.1 var(--display)}
+.grow .tx span{display:block;font:500 13px/1.3 var(--ui);color:#d9cfb8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grow .no{font:700 12px var(--ui);color:var(--ink);letter-spacing:.06em;writing-mode:vertical-rl;transform:rotate(180deg)}
+.grow.sel{outline:4px solid var(--gold);outline-offset:2px}
+
+/* ---- wait / centre ---- */
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px}
+.bigmark svg{width:120px;height:120px}
+.centerbtn{width:min(78vw,320px);aspect-ratio:1;border-radius:50%;background:var(--paper);border:5px solid var(--ink);box-shadow:7px 7px 0 var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--ink);font:400 30px var(--display)}
+.centerbtn:active{transform:translate(5px,5px);box-shadow:2px 2px 0 var(--ink)}
+.centerbtn svg{width:64px;height:64px}
+.centerbtn small{font:600 15px var(--ui);max-width:70%;line-height:1.3}
+.centerbtn.done{background:var(--green)}
+
+/* ---- intro (host controls) ---- */
+.modes{display:grid;gap:8px;margin:6px 0 12px}
+.mode{display:block;text-align:left;background:transparent;border:3px solid var(--paper);padding:10px 12px;color:var(--paper)}
+.mode b{font:400 20px var(--display);display:block}
+.mode span{font:500 14px/1.35 var(--ui);color:var(--on-board-2)}
+.mode.on{background:var(--paper);color:var(--ink)}.mode.on span{color:var(--paper-ink)}
+.seg{display:flex;border:3px solid var(--paper);margin-bottom:12px}
+.seg button{flex:1;padding:10px 0;font:700 16px var(--ui);color:var(--paper)}
+.seg button.on{background:var(--paper);color:var(--ink)}
+.grip{display:flex;gap:10px;align-items:center;background:var(--board-deep);border:3px solid var(--ink);padding:10px 12px;margin-bottom:12px}
+.grip b{font:400 18px var(--display);color:var(--gold)}
+.foot{display:grid;gap:10px;flex:none;margin-top:10px}
+.foot.two{grid-template-columns:1fr 1.6fr}
+
+/* ---- in-game ---- */
+.play .hint{font:600 16px/1.35 var(--ui);text-align:center;color:var(--on-board);margin:0 8px 10px;flex:none}
+.stage{flex:1;display:flex;flex-direction:column;gap:14px;min-height:0}
+.trig{flex:1;min-height:120px;border:5px solid var(--ink);background:var(--me);color:var(--me-fg);box-shadow:7px 7px 0 var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:400 44px/1 var(--display);touch-action:none}
+.trig.round{border-radius:50%;aspect-ratio:1;flex:none;width:min(82vw,52vh);align-self:center}
+.trig small{font:700 15px var(--ui);letter-spacing:.12em;text-transform:uppercase;opacity:.85}
+.trig.down{transform:translate(5px,5px);box-shadow:2px 2px 0 var(--ink);filter:brightness(1.08)}
+.trig.alt{background:var(--paper);color:var(--ink)}
+.row{display:flex;gap:14px}.row>*{flex:1}
+.meter{height:22px;border:3px solid var(--ink);background:var(--board-deep);position:relative;flex:none}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--gold);transition:width .1s}
+.meter span{position:absolute;inset:0;display:grid;place-items:center;font:700 12px var(--ui);letter-spacing:.1em;color:var(--paper);text-shadow:0 1px 0 var(--ink)}
+.palette{display:flex;gap:10px;justify-content:center;flex:none}
+.palette button{width:46px;height:46px;border:4px solid var(--ink);border-radius:50%}
+.palette button.on{outline:4px solid var(--paper);outline-offset:2px}
+.choices{display:grid;gap:10px;flex:1;align-content:center}
+.choice{min-height:64px;background:var(--paper);color:var(--ink);border:4px solid var(--ink);box-shadow:5px 5px 0 var(--ink);font:400 24px var(--display)}
+.choice:active{transform:translate(4px,4px);box-shadow:1px 1px 0 var(--ink)}
+.choice.picked{background:var(--gold)}.choice.right{background:var(--green)}.choice.wrong{background:var(--red);color:var(--paper)}
+.choice.dim{opacity:.5}.choice:disabled{cursor:default}
+.counter{font:400 120px/1 var(--display);color:var(--gold);text-shadow:5px 5px 0 var(--pink)}
+.watch{font:400 28px/1.15 var(--display);color:var(--paper);max-width:16ch}
+
+/* wheel (landscape) */
+.wheelv{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1.1fr 1fr;gap:14px;padding:14px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left))}
+.wheelv .trig{min-height:0;font-size:36px}
+.wheelv .mid{gap:8px}
+.dial{width:min(34vh,30vw);aspect-ratio:1;border-radius:50%;border:8px solid var(--ink);background:var(--paper);position:relative;transition:transform .05s linear}
+.dial:before{content:"";position:absolute;left:50%;top:-4px;width:10px;height:26%;margin-left:-5px;background:var(--red);border:3px solid var(--ink)}
+.dial:after{content:"";position:absolute;inset:34%;border-radius:50%;background:var(--me);border:4px solid var(--ink)}
+.rotate-hint{display:none}
+@media (orientation:portrait){.needs-land .wheelv{display:none}.needs-land .rotate-hint{display:flex}}
+
+/* results */
+.rank{font:400 96px/1 var(--display);color:var(--gold);text-shadow:5px 5px 0 var(--pink)}
+
+/* simulator panel (desktop testing only) */
+.sim{position:fixed;right:8px;bottom:8px;width:210px;background:var(--paper);color:var(--ink);border:3px solid var(--ink);font:600 11px/1.35 var(--ui);padding:6px;z-index:50}
+.sim .pad{height:130px;background:#ddd;border:2px solid var(--ink);position:relative;cursor:crosshair;margin-bottom:4px}
+.sim .pad i{position:absolute;width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--pink)}

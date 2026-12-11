@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1c2fa8">
+<title>Family Arcade</title>
+<meta name="description" content="Eighteen living-room games for the TV. Your phone is the controller.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preload" href="fonts/yatra-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/base.css">
+<style>
+html,body{overflow:auto}
+body{min-height:100%;display:flex;padding:96px 18px 28px;background:var(--board);background-image:var(--halftone);background-size:9px 9px}
+.label{position:relative;margin:auto;width:min(560px,100%);background:var(--paper);color:var(--ink);border:4px solid var(--ink);box-shadow:10px 10px 0 var(--pink);padding:34px 28px 28px;text-align:center}
+.label:before{content:"";position:absolute;inset:8px;border:2px solid var(--ink);pointer-events:none}
+.burst{width:118px;height:118px;margin:-92px auto 6px;display:block}
+h1{font:400 clamp(44px,11vw,64px)/1 var(--display);color:var(--pink);-webkit-text-stroke:2px var(--ink);text-shadow:4px 4px 0 var(--gold)}
+.lead{font:600 18px/1.45 var(--ui);margin:14px auto 24px;max-width:34ch;color:var(--paper-ink)}
+.picks{display:grid;gap:14px}
+.pick{display:flex;align-items:center;gap:16px;text-align:left;text-decoration:none;color:var(--ink);background:var(--gold);border:4px solid var(--ink);box-shadow:5px 5px 0 var(--ink);padding:14px 18px;transition:transform .06s,box-shadow .06s}
+.pick:active{transform:translate(4px,4px);box-shadow:1px 1px 0 var(--ink)}
+.pick:focus-visible{outline:4px solid var(--pink);outline-offset:4px}
+.pick.alt{background:var(--paper)}
+.pick svg{flex:none;width:44px;height:44px}
+.pick b{display:block;font:400 26px/1.05 var(--display)}
+.pick span{display:block;font:600 15px/1.35 var(--ui);margin-top:3px}
+.foot{margin-top:22px;font:700 12px var(--ui);letter-spacing:.12em;text-transform:uppercase;color:var(--paper-ink)}
+@media (prefers-reduced-motion:reduce){.pick{transition:none}}
+</style>
+</head><body>
+<main class="label">
+  <svg class="burst" viewBox="0 0 120 120" aria-hidden="true"><path fill="#111" d="M63 6l9 16 17-7 1 18 18 2-8 16 15 11-15 10 8 17-18 1-2 18-16-8-10 15-10-15-17 7-1-18-18-1 8-17-15-10 15-11-8-16 18-2 2-18 16 7z"/><path fill="#ffb000" stroke="#111" stroke-width="3" stroke-linejoin="round" d="M60 3l9 16 17-7 1 18 18 2-8 16 15 11-15 10 8 17-18 1-2 18-16-8-10 15-10-15-17 7-1-18-18-1 8-17-15-10 15-11-8-16 18-2 2-18 16 7z"/><text x="60" y="66" text-anchor="middle" font-family="Yatra One" font-size="34" fill="#f4e9d4" stroke="#111" stroke-width="5" paint-order="stroke">18</text></svg>
+  <h1>Family Arcade</h1>
+  <p class="lead">Eighteen games for the big screen. Everyone plays with their own phone: swing it, aim it, steer it, move with it.</p>
+  <div class="picks">
+    <a class="pick" id="phone" href="play.html">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="13" y="3" width="22" height="42" rx="5" fill="#f4e9d4" stroke="#111" stroke-width="4"/><rect x="17" y="9" width="14" height="26" fill="#1c2fa8"/><circle cx="24" cy="40" r="2" fill="#111"/></svg>
+      <span><b>I'm a player</b><span>Use this phone as a controller. You'll need the 4-letter code from the TV.</span></span></a>
+    <a class="pick alt" id="tv" href="tv.html">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="7" width="42" height="28" rx="3" fill="#1c2fa8" stroke="#111" stroke-width="4"/><path d="M16 43h16M24 35v8" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>
+      <span><b>This is the TV</b><span>Show the games here. Open it on the TV, or a laptop plugged into one.</span></span></a>
+  </div>
+  <p class="foot">Android phones work best in Chrome</p>
+</main>
+<script>
+  // a phone sees the player button first and in gold; a big screen sees the TV button first
+  const phone = matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 700;
+  if (!phone) { const a = document.getElementById('phone'), b = document.getElementById('tv'); b.parentNode.insertBefore(b, a); a.classList.add('alt'); b.classList.remove('alt'); }
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body></html>

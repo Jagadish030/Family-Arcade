@@ -1,0 +1,16 @@
+Family Arcade - third-party assets
+
+3D model
+  "UNDERPOLY: Free Sailplane Glider" by UNDERPOLY Project
+  https://sketchfab.com/3d-models/underpoly-free-sailplane-glider-45ffefc38fcf4e76a9d0c2a4e76262ef
+  Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Used in Sky Glide; landing gear hidden, scaled and turned.
+
+Sky lighting (HDRI), Poly Haven, CC0
+  "Kloofendal 48d Partly Cloudy (Pure Sky)"  https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+  "Moonless Golf"                            https://polyhaven.com/a/moonless_golf
+
+Code
+  three.js r169 and its GLTFLoader, RGBELoader, BufferGeometryUtils - MIT licence (vendor/three.LICENSE.txt)
+  PeerJS, qrcode.js - MIT licence
+
+Fonts (SIL Open Font License 1.1): Teko, Hind, Yatra One - see fonts/OFL-*.txt

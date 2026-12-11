@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1c2fa8">
+<title>Family Arcade</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="preload" href="fonts/teko-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/tv.css">
+</head><body>
+<div id="tv">
+  <canvas id="amb" aria-hidden="true"></canvas>
+  <section id="lib" class="screen"></section>
+  <section id="intro" class="screen"></section>
+  <section id="game" class="screen"><div class="root"></div></section>
+  <section id="results" class="screen"></section>
+  <div id="pause" class="ov"><div class="card"><h2>Paused</h2><p id="pauseWhy"></p><small id="pauseHow">Tap Resume on any phone, or press OK on the remote</small></div></div>
+  <div id="boot" class="boot"></div>
+</div>
+<script>/* startup guard: if the TV page has not started after 8 s, say why on screen instead of spinning forever */
+(function () { var errs = []; addEventListener('error', function (e) { errs.push(e.message || 'Script error'); }); addEventListener('unhandledrejection', function (e) { errs.push(String(e.reason && e.reason.message || e.reason)); });
+  setTimeout(function () { var b = document.getElementById('boot'); if (!b || b.classList.contains('gone')) return; var p = document.createElement('p'); p.className = 'boot-err';
+    p.textContent = 'Family Arcade could not start in this browser. ' + (errs[0] ? 'Error: ' + errs[0] : 'Try reloading, or use the Family Arcade TV app.'); b.appendChild(p); }, 8000); })();</script>
+<script src="config.js"></script>
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.min.js"></script>
+<script type="module" src="js/tv/main.js"></script>
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:' && !/androidplatform\.net$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body></html>

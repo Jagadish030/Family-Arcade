@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Family Arcade icons</title>
+<style>
+@font-face{font-family:"Yatra One";src:url(../web/fonts/yatra-one.woff2) format("woff2")}
+@font-face{font-family:Hind;font-weight:700;src:url(../web/fonts/hind-700.woff2) format("woff2")}
+body{background:#333;color:#eee;font:16px Hind,sans-serif;display:flex;flex-wrap:wrap;gap:16px;padding:16px}
+canvas{background:repeating-conic-gradient(#555 0 25%,#444 0 50%) 0 0/16px 16px}
+</style></head><body>
+<p id="st">drawing…</p>
+<script>
+const INK = { blue: '#1c2fa8', deep: '#111d73', pink: '#e4007c', gold: '#ffb000', green: '#12a150', red: '#e8341c', ink: '#111111', paper: '#f4e9d4' };
+function halftone(g, x, y, w, h, col, cell, r) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.fillStyle = col; for (let yy = y; yy < y + h + cell; yy += cell) for (let xx = x + ((yy / cell) % 2 ? cell / 2 : 0); xx < x + w + cell; xx += cell) { g.beginPath(); g.arc(xx, yy, r, 0, 7); g.fill(); } g.restore(); }
+function burst(g, cx, cy, R, r, n, fill, line) { g.beginPath(); for (let i = 0; i < n * 2; i++) { const a = -Math.PI / 2 + i * Math.PI / n, k = i % 2 ? r : R; g.lineTo(cx + Math.cos(a) * k, cy + Math.sin(a) * k); } g.closePath(); g.fillStyle = fill; g.fill(); if (line) { g.lineWidth = line; g.strokeStyle = INK.ink; g.lineJoin = 'round'; g.stroke(); } }
+function lettering(g, text, x, y, size, color, shadow) { g.font = `${size}px "Yatra One"`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = size * .14; g.strokeStyle = INK.ink; g.fillStyle = shadow; g.strokeText(text, x + size * .06, y + size * .06); g.fillText(text, x + size * .06, y + size * .06); g.strokeText(text, x, y); g.fillStyle = color; g.fillText(text, x, y); }
+/* the square mark: a cracker-box label. board-blue tile, pink frame, marigold burst, "FA" lettering */
+function tile(g, s, pad, round) {
+  const x = s * pad, w = s * (1 - 2 * pad), r = round ? w * .18 : 0;
+  g.save(); g.beginPath(); g.roundRect(x, x, w, w, r); g.clip();
+  g.fillStyle = INK.blue; g.fillRect(x, x, w, w); halftone(g, x, x, w, w, 'rgba(0,0,0,.22)', w / 18, w / 90);
+  // printed rays
+  g.fillStyle = 'rgba(255,176,0,.18)'; for (let i = 0; i < 16; i++) { const a0 = i * Math.PI / 8, a1 = a0 + Math.PI / 16; g.beginPath(); g.moveTo(s / 2, s / 2); g.lineTo(s / 2 + Math.cos(a0) * s, s / 2 + Math.sin(a0) * s); g.lineTo(s / 2 + Math.cos(a1) * s, s / 2 + Math.sin(a1) * s); g.fill(); }
+  g.restore();
+  g.lineWidth = w * .06; g.strokeStyle = INK.pink; g.beginPath(); g.roundRect(x + w * .03, x + w * .03, w * .94, w * .94, Math.max(0, r - w * .03)); g.stroke();
+  g.lineWidth = w * .015; g.strokeStyle = INK.ink; g.beginPath(); g.roundRect(x + w * .075, x + w * .075, w * .85, w * .85, Math.max(0, r - w * .07)); g.stroke();
+  burst(g, s / 2 + w * .02, s / 2 + w * .03, w * .36, w * .28, 14, INK.ink, 0);
+  burst(g, s / 2, s / 2, w * .36, w * .28, 14, INK.gold, w * .018);
+  lettering(g, 'FA', s / 2 - w * .01, s / 2 + w * .025, w * .34, INK.paper, INK.pink);
+}
+function icon(size, pad, round, bg) { const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); if (bg) { g.fillStyle = INK.deep; g.fillRect(0, 0, size, size); } tile(g, size, pad, round); return c; }
+function banner() { // Android TV launcher banner, 320 x 180 at xhdpi
+  const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d');
+  g.fillStyle = INK.blue; g.fillRect(0, 0, 320, 180); halftone(g, 0, 0, 320, 180, 'rgba(0,0,0,.22)', 9, 1.6);
+  g.lineWidth = 10; g.strokeStyle = INK.pink; g.strokeRect(5, 5, 310, 170); g.lineWidth = 2.5; g.strokeStyle = INK.ink; g.strokeRect(14, 14, 292, 152);
+  burst(g, 74, 92, 52, 40, 14, INK.ink, 0); burst(g, 71, 89, 52, 40, 14, INK.gold, 3);
+  lettering(g, '18', 70, 86, 38, INK.paper, INK.pink);
+  g.font = '700 11px Hind'; g.fillStyle = INK.ink; g.textAlign = 'center'; g.fillText('GAMES', 71, 112);
+  lettering(g, 'Family', 205, 66, 40, INK.gold, INK.pink); lettering(g, 'Arcade', 205, 110, 40, INK.gold, INK.pink);
+  g.font = '700 12px Hind'; g.fillStyle = INK.paper; g.textAlign = 'center'; g.fillText('YOUR PHONE IS THE CONTROLLER', 205, 148);
+  return c;
+}
+async function save(c, to) { const b = await new Promise((r) => c.toBlob(r, 'image/png')); const res = await fetch('/save?to=' + encodeURIComponent(to), { method: 'POST', body: b }); if (!res.ok) throw new Error(to); document.body.append(c); }
+(async () => {
+  await document.fonts.load('40px "Yatra One"'); await document.fonts.load('700 12px Hind');
+  await save(icon(192, .03, true, false), 'web/icons/icon-192.png');
+  await save(icon(512, .03, true, false), 'web/icons/icon-512.png');
+  await save(icon(512, .14, false, true), 'web/icons/icon-maskable-512.png');
+  await save(icon(180, .0, false, false), 'web/icons/apple-touch-icon.png');
+  for (const [d, s] of [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]]) await save(icon(s, .04, true, false), `android/res/mipmap-${d}/ic_launcher.png`);
+  await save(banner(), 'android/res/drawable-xhdpi/banner.png');
+  document.getElementById('st').textContent = 'done';
+})().catch((e) => { document.getElementById('st').textContent = 'failed: ' + e.message; });
+</script></body></html>

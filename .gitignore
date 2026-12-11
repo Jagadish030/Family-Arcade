@@ -1,0 +1,16 @@
+# app signing key and its password: never publish (whoever has them can sign updates as this app)
+android/keystore/
+*.jks
+*.keystore
+keystore.properties
+
+# build output (dist/ keeps the ready-to-install APK)
+android/build/
+dist/*.idsig
+
+# local tool and editor state
+.claude/
+.impeccable/
+node_modules/
+.DS_Store
+Thumbs.db
