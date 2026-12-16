@@ -5,6 +5,8 @@ The TV shows the game; each phone is a motion controller (up to 8 players). No a
 
 Built for a Sony Bravia 3 (Google TV) and Android phones such as the vivo V40 Pro.
 
+**Play now:** https://j-family-arcade.netlify.app/ (open `tv.html` on the TV, or scan its QR code with each phone)
+
 ## What is in this folder
 
 | Path | What it is |
