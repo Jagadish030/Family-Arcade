@@ -65,7 +65,7 @@ export default async function create(ctx) {
     phase = 'aim'; B = null; curveRoll = []; hold = null;
     if (ballInFrame === 0) rack(mode === 'spares' ? LEAVES[leaveIdx % LEAVES.length] : null);
     const p = cur(); ctx.hud.active(p); ballM.material.color.set(p.color.hex);
-    ctx.layout(p, { kind: 'buttons', hint: 'Point to aim. Hold GRIP, swing back and forward, let go to bowl. Twist to curve.', buttons: [{ id: 'grip', label: 'GRIP', sub: 'hold · swing · let go', round: true }] });
+    ctx.layout(p, { kind: 'buttons', hint: 'Point to aim. Hold GRIP, swing back and forward, let go to bowl. Twist to curve.', buttons: [{ id: 'grip', label: 'GRIP', sub: 'hold · swing · let go', round: true }], touch: { mode: 'throw', aimBtn: 'grip', hide: ['grip'], label: 'Drag to aim · flick up to bowl', hint: 'Drag left or right to aim, then flick up the pad. Drift sideways as you flick to curve.' } });
     for (const q of ps) if (q !== p) ctx.layout(q, { kind: 'watch', text: `${p.name} is bowling` });
     ctx.hud.prompt(`${p.name} · ${mode === 'spares' ? `leave ${leaveIdx + 1} of 10` : `frame ${frame + 1}${FRAMES === 10 ? '' : ` of ${FRAMES}`} · ball ${ballInFrame + 1}`}`);
   }
@@ -144,10 +144,11 @@ export default async function create(ctx) {
       if (down) { hold = { t: ctx.time, peak: 0 }; A.sfx('select'); }
       else if (hold) {
         const peak = hold.peak; const r0 = curveRoll.length ? curveRoll[0][1] : 0, r1 = curveRoll.length ? curveRoll[curveRoll.length - 1][1] : 0;
-        hold = null; if (peak < 120) { ctx.hud.prompt('Swing your arm before letting go', 'Hold GRIP, swing, then let go'); A.sfx('miss'); return; }
-        release(peak, (r1 - r0) * 1.4);
+        const tcurve = hold.tcurve; hold = null; if (peak < 120) { ctx.hud.prompt('Swing your arm before letting go', 'Hold GRIP, swing, then let go'); A.sfx('miss'); return; }
+        release(peak, tcurve != null ? tcurve : (r1 - r0) * 1.4);
       }
     },
+    onEvent(p, ev) { if (p === cur() && hold && ev.e === 'swing') { hold.peak = Math.max(hold.peak, ev.spd); if (ev.spd && Math.abs(ev.dx) > 0) hold.tcurve = clamp(ev.dx * 1.8, -.6, .6); } },
     destroy() {},
   };
 }

@@ -13,7 +13,7 @@ delegated: static HTML/CSS/JS with ES modules, no build step (three.js for 3D, P
 Mostly adults (teens and grown-ups) in one household in India, playing together in the living room. One person's phone is the "host" and picks games; everyone else joins by scanning a QR code on the TV. Phones: Android (owner uses a vivo V40 Pro; most of the family is on Android). TV: Sony Bravia 3 (Google TV).
 
 ## Product Purpose
-Family Arcade turns each person's Android phone into a motion controller (sword, pointer, wheel, racket, paint can, dart) for 18 games shown on the TV. Success: someone opens the TV app, people scan and are playing within a minute, and nothing interrupts play: no lag spikes, no dropped players, no confusing screens.
+Family Arcade turns each person's Android phone into a motion controller (sword, pointer, wheel, racket, paint can, dart) for 13 games shown on the TV. Success: someone opens the TV app, people scan and are playing within a minute, and nothing interrupts play: no lag spikes, no dropped players, no confusing screens.
 
 ## Positioning
 No console, no extra hardware: the phones already in everyone's pocket are the controllers, with real motion (orientation, swing speed, punches, jumps) instead of on-screen buttons. A private, all-in-one collection for this household.
@@ -22,7 +22,7 @@ No console, no extra hardware: the phones already in everyone's pocket are the c
 Living room, viewed from 2-4 m on a 4K TV; phones held in hand while moving, often not looked at. TV remote available but the host phone should be able to drive menus. Wi-Fi shared by TV and phones. Sessions of 15-60 minutes, players rotating in and out.
 
 ## Capabilities and Constraints
-- 18 games: Blade Storm (deflect), Sky Glide (flight rings), Turbo Wheel (racing), Target Rush (shooting gallery), Sky Sketch (draw and guess), Spray Wars (graffiti territory), Beat Slash (rhythm slicer), Slice Fest (fruit slicing), Sky Sprint (sword runner), Smash Court (tennis), Strike Lane (bowling), Power Punch (boxing), Bullseye (darts), Rune Caster (spell casting), Star Crew (co-op spaceship), Glide Hockey (air hockey), Move Master (simon-says moves), Fit Rush (squat/jump counter). Each game has several modes with different rules and scoring.
+- 13 games: Blade Storm, Slice Fest, Wing Shot (bird shooting), Sky Sketch, Spray Wars, Sky Glide, Turbo Wheel, Sky Sprint, Glide Hockey, Bumper Brawl, Strike Lane, Bullseye, Power Punch. Each game has several modes. Every game plays with motion or with touch controls; each player chooses.
 - Phone page needs HTTPS for motion sensors. The TV app needs no browser.
 - The TV GPU is modest: graphics must adapt to hold a smooth frame rate.
 - Up to 8 players connected; per-game player limits.

@@ -122,7 +122,7 @@ export default async function create(ctx) {
   /* ---------- HUD / phones ---------- */
   ctx.hud.players(ps, { digits: 3 });
   if (humans.length > 1) { const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:calc(50% - .4rem);top:15rem;bottom:0;width:.8rem;background:#111;pointer-events:none'; ctx.hud.add(d); }
-  for (const c of humans) ctx.layout(c.p, { kind: 'wheel', hint: 'Turn to steer · shake for nitro', buttons: [{ id: 'brake', label: 'BRAKE', side: 'left', alt: true }, { id: 'gas', label: 'GAS', sub: 'hold', side: 'right' }], meter: { value: 0, label: 'Nitro', ink: '#ffb000' } });
+  for (const c of humans) ctx.layout(c.p, { kind: 'wheel', hint: 'Turn to steer · shake for nitro', touch: { mode: 'steer', extra: [{ e: 'shake', label: 'Nitro' }], hint: 'Left thumb steers · GAS and BRAKE on the right' }, buttons: [{ id: 'brake', label: 'BRAKE', side: 'left', alt: true }, { id: 'gas', label: 'GAS', sub: 'hold', side: 'right' }], meter: { value: 0, label: 'Nitro', ink: '#ffb000' } });
   let phase = 'grid', raceT = 0, over = false, finishWait = 0, hudT = 0;
   const engine = A.loop('engine');
 
@@ -138,7 +138,7 @@ export default async function create(ctx) {
   function stepCar(c, dt) {
     const F = frame(c.s);
     let gas = 0, brake = 0, steer = 0;
-    if (c.p) { if (phase === 'race' && !c.done && !c.crashed && c.p.connected) { gas = ctx.btn(c.p, 'gas') ? 1 : 0; brake = ctx.btn(c.p, 'brake') ? 1 : 0; steer = clamp(c.p.m.steer, -1.1, 1.1); } }
+    if (c.p) { if (phase === 'race' && !c.done && !c.crashed && c.p.connected) { gas = ctx.btn(c.p, 'gas') ? 1 : 0; brake = ctx.btn(c.p, 'brake') ? 1 : 0; steer = clamp(c.p.m.steer, -1.1, 1.1); const assist = ctx.diff === 'easy' ? .55 : ctx.diff === 'hard' ? 0 : .3; steer = clamp(steer + (F.curv / .075) * assist * (1 - Math.abs(steer) * .5), -1.1, 1.1); } }
     else if (phase === 'race') { // AI: aim for its lane, brake for corners ahead
       const ahead = Math.max(...[10, 20, 30].map((d) => Math.abs(frame(c.s + d).curv)));
       const vt = Math.min(MAXV * c.skill, Math.sqrt(GRIP / Math.max(ahead, .002)) * .96 * c.skill);

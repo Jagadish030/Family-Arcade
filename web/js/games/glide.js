@@ -34,7 +34,7 @@ export default async function create(ctx) {
   { let x = 0, y = 24, z = -40, yaw = 0; for (let i = 0; i < 160; i++) { if (i > 2) yaw += (R() - .5) * (mode === 'canyon' ? .5 : .7); yaw = clamp(yaw, -1.1, 1.1); x += Math.sin(yaw) * 55; z -= Math.cos(yaw) * 55; y = clamp(y + (R() - .5) * 14, 12, 45); path.push(new THREE.Vector3(x, y, z)); } }
   const rings = [], stars = [], walls = [];
   if (mode === 'rings') {
-    path.forEach((p, i) => { if (i % 2) return; const ring = new THREE.Mesh(new THREE.TorusGeometry(5.5 - Math.min(2, i * .02) / D, .55, 8, 28), ringMat(INK.gold)); ring.position.copy(p); const nx = path[Math.min(i + 1, path.length - 1)]; ring.lookAt(nx); scene.add(ring); outline(ring, 1.04); rings.push({ m: ring, p: p.clone(), n: nx.clone().sub(p).normalize(), r: ring.geometry.parameters.radius, passed: false, missed: false }); });
+    path.forEach((p, i) => { if (i % 2) return; const ring = new THREE.Mesh(new THREE.TorusGeometry(5.5 - Math.min(2, i * .02) / D, .55, 8, 28), ringMat(INK.gold)); ring.position.copy(p); const nx = path[Math.min(i + 1, path.length - 1)]; ring.lookAt(nx); scene.add(ring); outline(ring, 1.04); rings.push({ m: ring, p: p.clone(), n: nx.clone().sub(p).normalize(), r: ring.geometry.parameters.radius * 1.25, passed: false, missed: false }); });
     for (let i = 0; i < 26; i++) { const p = path[i * 6 + 3]; if (p) addIsland(p.x + rand(-70, 70), p.z + rand(-40, 40), rand(18, 34), rand(14, 26)); }
   } else if (mode === 'stars') {
     for (let i = 0; i < 18; i++) addIsland(rand(-380, 380), rand(-760, 60), rand(18, 40), rand(14, 32));
@@ -47,13 +47,16 @@ export default async function create(ctx) {
       const hw = 22 / Math.sqrt(D);
       for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(14, 90, len + 8), s > 0 ? wm : wm2); const mid = a.clone().add(b).multiplyScalar(.5); w.position.set(mid.x + side.x * s * (hw + 7), 40, mid.z + side.z * s * (hw + 7)); w.rotation.y = Math.atan2(dir.x, dir.z); scene.add(w); }
       walls.push({ a, b, dir, side, hw, len });
-      if (i % 3 === 0) { const ring = new THREE.Mesh(new THREE.TorusGeometry(6, .5, 8, 24), ringMat(INK.gold)); ring.position.copy(a); ring.lookAt(b); scene.add(ring); rings.push({ m: ring, p: a.clone(), n: dir.clone(), r: 6, passed: false, missed: false }); }
+      if (i % 3 === 0) { const ring = new THREE.Mesh(new THREE.TorusGeometry(6, .5, 8, 24), ringMat(INK.gold)); ring.position.copy(a); ring.lookAt(b); scene.add(ring); rings.push({ m: ring, p: a.clone(), n: dir.clone(), r: 7.2, passed: false, missed: false }); }
     }
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), inkMat(0x7a3a1c)); floor.rotation.x = -Math.PI / 2; floor.position.y = .2; scene.add(floor); sea.visible = false;
   }
 
   /* ---------- glider ---------- */
   const plane = new THREE.Group(); scene.add(plane);
+  // a guide chevron floating ahead of the glider, always pointing at the next ring or nearest star
+  const guide = new THREE.Mesh(new THREE.ConeGeometry(.55, 1.6, 4), new THREE.MeshBasicMaterial({ color: 0xffdf8e, transparent: true, opacity: .85, depthTest: false }));
+  guide.renderOrder = 10; scene.add(guide);
   // a sailplane: streamlined fuselage, glass canopy, long tapered wings with winglets and a T-tail (nose toward -z)
   const fus = new THREE.LatheGeometry([[0, -2.6], [.07, -2.5], [.16, -1.2], [.3, .2], [.38, 1.2], [.36, 1.9], [.24, 2.35], [.1, 2.55], [0, 2.62]].map(([r, y]) => new THREE.Vector2(r, y)), 20);
   fus.rotateX(-Math.PI / 2);
@@ -89,7 +92,7 @@ export default async function create(ctx) {
   async function startFlight() {
     resetFlight(); const p = cur(); ctx.hud.active(p);
     wing.material.color.set(p.color.hex);
-    ctx.layout(p, { kind: 'wheel', hint: 'Turn to bank · tilt away to dive, toward you to climb', buttons: [{ id: 'boost', label: 'BOOST', sub: 'hold', side: 'right' }, { id: 'level', label: 'LEVEL', sub: 'tap = centre', side: 'left', alt: true }] });
+    ctx.layout(p, { kind: 'wheel', hint: 'Turn to bank · tilt away to dive, toward you to climb', buttons: [{ id: 'boost', label: 'BOOST', sub: 'hold', side: 'right' }, { id: 'level', label: 'LEVEL', sub: 'tap = centre', side: 'left', alt: true }], touch: { mode: 'fly', hint: 'Left thumb flies: pull down to climb, push up to dive · BOOST for speed' } });
     for (const q of ps) if (q !== p) ctx.layout(q, { kind: 'watch', text: `${p.name} is flying`, sub: 'Your flight is next.' });
     ctx.hud.banner(`${p.name}`, { sub: 'Hold the phone sideways like a wheel. Tap LEVEL to centre it.', ms: 2600 });
     await ctx.wait(2.8); await ctx.hud.countdown(3); F.live = true; A.music.play('chill');
@@ -145,7 +148,10 @@ export default async function create(ctx) {
         plane.position.copy(F.pos); plane.rotation.set(F.pitch, F.yaw, -F.bank * .9, 'YXZ');
         const back = new THREE.Vector3(Math.sin(F.yaw), 0, -Math.cos(F.yaw)).multiplyScalar(-11);
         const want = F.pos.clone().add(back).add(new THREE.Vector3(0, 3.4, 0));
-        camera.position.lerp(want, 1 - Math.exp(-dt * 4)); camera.lookAt(F.pos.clone().add(new THREE.Vector3(Math.sin(F.yaw) * 10, 1, -Math.cos(F.yaw) * 10)));
+        camera.position.lerp(want, 1 - Math.exp(-dt * 4));
+        { const tgt = (F.next && F.next.p) || (stars.filter((q) => !q.taken).sort((a, b) => a.m.position.distanceTo(F.pos) - b.m.position.distanceTo(F.pos))[0] || {}).m?.position;
+          const ahead = F.pos.clone().add(new THREE.Vector3(Math.sin(F.yaw) * 9, 2.4, -Math.cos(F.yaw) * 9));
+          guide.visible = !!tgt && F.live; if (tgt) { guide.position.copy(ahead); const d = tgt.clone().sub(ahead).normalize(); guide.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); guide.material.opacity = .55 + Math.sin(ctx.time * 6) * .25; } } camera.lookAt(F.pos.clone().add(new THREE.Vector3(Math.sin(F.yaw) * 10, 1, -Math.cos(F.yaw) * 10)));
         camera.fov = 62 + F.boost * 10; camera.updateProjectionMatrix();
       }
       st.render(dt);

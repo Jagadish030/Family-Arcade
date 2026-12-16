@@ -16,8 +16,8 @@ const CFG = window.FA_CONFIG || {};
 const APP = !!window.FAApp || /androidplatform\.net$/.test(location.hostname);
 const DIFF_K = { easy: .72, normal: 1, hard: 1.32 };
 /* one jewel-tone accent per game for the TV menus (the phone keeps the catalog inks) */
-const ACCENT = { blade: '#7c5cff', glide: '#2ec5a0', wheel: '#ff5a3c', target: '#f6b73c', sketch: '#ff4d9d', spray: '#3dd68c', beat: '#b45cff', slice: '#ff7a45', runner: '#3fa9ff',
-  tennis: '#b8d636', bowl: '#ff9f1c', punch: '#ff3b5c', darts: '#2bd4c4', runes: '#8f7bff', crew: '#4f8bff', hockey: '#39c6ff', moves: '#ff6ad5', fit: '#4ce38b' };
+const ACCENT = { blade: '#7c5cff', glide: '#2ec5a0', wheel: '#ff5a3c', wingshot: '#f6b73c', sketch: '#ff4d9d', spray: '#3dd68c', slice: '#ff7a45', runner: '#3fa9ff',
+  bowl: '#ff9f1c', punch: '#ff3b5c', darts: '#2bd4c4', hockey: '#39c6ff', brawl: '#4cc9ff' };
 const accent = (g) => ACCENT[g.id] || g.ink;
 const EMBLEM = '<svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="emg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe7ae"/><stop offset="1" stop-color="#e0a53a"/></linearGradient></defs>'
   + '<path d="M60 6 L106 32 V88 L60 114 L14 88 V32 Z" fill="#0d1532" stroke="url(#emg)" stroke-width="4" stroke-linejoin="round"/>'
@@ -119,9 +119,10 @@ function setScreen(name) {
 /* ---------- library ---------- */
 function buildLib() {
   const head = h('header.lib-head',
-    h('div.brand', h('div.burst', { html: EMBLEM }), h('div', h('h1', { html: 'Family <em>Arcade</em>' }), h('p', { html: '18 games &nbsp;·&nbsp; your phone is the controller' }))),
+    h('div.brand', h('div.burst', { html: EMBLEM }), h('div', h('h1', { html: 'Family <em>Arcade</em>' }), h('p', { html: '13 games &nbsp;·&nbsp; motion or touch controls' }))),
     h('div.ticket', h('div.qr#qr'), h('div.tk', h('div.code#code', T.code), h('p.how', 'Scan the QR, or type this code on your phone'), h('p', h('span.net#net', h('i'), h('span#netT', 'Starting…')), h('span#pcount', '')))));
-  const grid = h('div.grid', GAMES.map((g) => h('div.lab', { 'data-id': g.id, style: { '--c': accent(g) } },
+  const spot = h('div.spot#spot');
+  const grid = h('div.grid', spot, ...GAMES.map((g) => h('div.lab', { 'data-id': g.id, style: { '--c': accent(g) } },
     h('div.in', h('span.no', 'No.' + String(g.no).padStart(2, '0')), h('span.pl', g.players[0] === g.players[1] ? g.players[0] + 'P' : `${g.players[0]}–${g.players[1]}P`), h('div.med', { html: badgeSVG(g.id) }), h('div.nm', g.title)))));
   const rays = h('div.rays#rays', { html: raysSVG() });
   // built through innerHTML so the paths land in the SVG namespace (document.createElement('svg') would be inert)
@@ -166,13 +167,30 @@ function focusGame(id, sound = true) {
   if (!gameById(id)) return;
   const changed = T.sel !== id; T.sel = id; store.set('lastGame', id);
   $$('.lab', scr.lib).forEach((l) => l.classList.toggle('lit', l.dataset.id === id));
+  paintSpot(gameById(id));
   placeFuse();
   if (changed && sound) audio.sfx('nav');
   if (T.screen === 'lib') { paintStamps(); for (const p of players.connected) if (p.host) players.send(p, { t: 'view', v: 'lobby', sel: id, hostName: p.name, count: players.connected.length }); }
 }
+/* the spotlight: everything about the highlighted game, big enough to read from the sofa */
+function paintSpot(g) {
+  const el = $('#spot'); if (!el || !g) return;
+  const CAT = { swing: 'Swing', aim: 'Aim', tilt: 'Tilt', party: 'Party', active: 'Active' };
+  const n = g.players[0] === g.players[1] ? `${g.players[0]} player${g.players[0] > 1 ? 's' : ''}` : `${g.players[0]}–${g.players[1]} players`;
+  el.style.setProperty('--c', accent(g));
+  el.replaceChildren(
+    h('div.sp-art', h('i.sp-ring'), h('div.sp-med', { html: badgeSVG(g.id) })),
+    h('div.sp-tag', CAT[g.cat] || ''),
+    h('div.sp-title', g.title),
+    h('p.sp-line', g.tag),
+    h('div.sp-chips', h('span', n), h('span.mo', 'Motion'), g.touch ? h('span.to', 'Touch') : null),
+    h('div.sp-modes', g.modes.map((m) => h('span', m.name))));
+  el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap');
+}
 function placeFuse() {
   const lab = $(`.lab[data-id="${T.sel}"]`, scr.lib); if (!lab) return;
   const tv = $('#tv').getBoundingClientRect(), r = lab.getBoundingClientRect(), k = 1920 / tv.width;
+  if (!tv.width || !r.width) return;   // page hidden or not laid out yet
   const ex = (r.right - tv.left) * k + 16, ey = (r.top - tv.top) * k - 16;
   // the fuse runs from the players' stamps along the gutter under the grid, then up the column gutter to the lit label
   const grid = $('.grid', scr.lib).getBoundingClientRect(), gy = (grid.bottom - tv.top) * k + 14, gx = ex - 4;
@@ -383,7 +401,7 @@ function toast(html) {
 }
 
 /* ------------------------------------------------------------------ remote control / keyboard */
-const COLS = 6;
+const COLS = 5;   // the library grid: spotlight on the left, five game columns
 addEventListener('keydown', (e) => {
   const k = e.key;
   if (k === 'm' || k === 'M') { audio.setOn(!audio.on); toast(uiIcon(audio.on ? 'sound' : 'mute', 34) + `<span>Sound ${audio.on ? 'on' : 'off'}</span>`); return; }
@@ -443,7 +461,18 @@ addEventListener('resize', () => { if (T.screen === 'lib') placeFuse(); });
 
 /* ------------------------------------------------------------------ keep the TV awake (browser only; the app does it natively) */
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ } }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { keepAwake(); wakeSound(); } else hushSound(); });
+// TV browsers (TV Bro and others) often keep the page running after you leave the app or close the tab:
+// silence everything as soon as the page is hidden, frozen, unloaded or loses focus, and bring it back on return.
+function hushSound() {
+  try { if (audio.ctx && audio.ctx.state === 'running') audio.ctx.suspend(); } catch (e) { /* ignore */ }
+  try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  if (T.screen === 'game' && T.run && !T.paused) { try { setPause(true, 'The TV app was left'); } catch (e) { /* ignore */ } }
+}
+function wakeSound() { try { if (audio.ctx && audio.ctx.state === 'suspended' && document.visibilityState === 'visible') audio.ctx.resume(); } catch (e) { /* ignore */ } }
+addEventListener('pagehide', hushSound); addEventListener('freeze', hushSound); addEventListener('beforeunload', hushSound);
+addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) hushSound(); }, 400));
+addEventListener('focus', wakeSound); addEventListener('keydown', wakeSound, true); addEventListener('pointerdown', wakeSound, true);
 keepAwake();
 
 /* ------------------------------------------------------------------ go */

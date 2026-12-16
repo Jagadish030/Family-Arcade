@@ -26,8 +26,14 @@ export class Motion {
   constructor() {
     this.q = [0, 0, 0, 1];
     this.gotOrient = false; this.gotMotion = false;
-    this.cal = { yaw: 0, pitch: 0, lean: 0 };
-    this.sens = 1;            // pointer sensitivity
+    this.cal = { yaw: 0, pitch: 0, lean: 0, steer: null };
+    this.sens = 1;            // pointer sensitivity (Low .7 · Normal 1 · High 1.4)
+    // aim comes from the phone's orientation (reliable on every Android phone), measured in a "TV frame" fixed at Centre
+    this.tv = { yaw: 0, set: false, axis: 'top', pitch0: 0, side0: 0 };
+    this.qPrev = null; this.qT = 0; this.qRate = 0;   // turn speed measured from orientation changes (unit-proof)
+    this.ptrS = [0, 0];
+    this.steerS = 0; this.leanS = 0;   // smoothed, shaped steering / lean sent to the TV
+    this.touch = null;        // touch-gamepad overrides ({px,py,steer,lean,rot}) when the player picks Touch
     this.flip = false;        // left-handed etc. not needed yet
     this.lin = [0, 0, 0];     // device frame, m/s^2, gravity removed
     this.accG = [0, 0, 9.81]; // device frame incl. gravity
@@ -60,7 +66,14 @@ export class Motion {
   onOrient(e) {
     if (e.alpha == null && e.beta == null) return;
     this.gotOrient = true;
-    this.q = eulerQuat(e.alpha || 0, e.beta || 0, e.gamma || 0);
+    const q = eulerQuat(e.alpha || 0, e.beta || 0, e.gamma || 0), t = performance.now();
+    if (this.qPrev) {
+      const dot = Math.abs(q[0] * this.qPrev[0] + q[1] * this.qPrev[1] + q[2] * this.qPrev[2] + q[3] * this.qPrev[3]);
+      const dt = Math.max(8, t - this.qT) / 1000, ang = 2 * Math.acos(Math.min(1, dot)) / DEG / dt;
+      this.qRate = this.qRate * .4 + Math.min(2500, ang) * .6;
+    }
+    this.qPrev = q; this.qT = t; this.q = q;
+    if (!this.tv.set) this.center(true);
     this.d = this.derive();
   }
   /** Simulator / tests: set orientation directly. */
@@ -77,52 +90,101 @@ export class Motion {
     if (a && a.x != null) this.lin = [a.x, a.y, a.z];
     else if (ag && ag.x != null) this.lin = [this.accG[0] - this.gLP[0], this.accG[1] - this.gLP[1], this.accG[2] - this.gLP[2]];
     if (r && r.alpha != null) this.rr = [r.alpha, r.beta, r.gamma];
-    this.rotMag = Math.hypot(this.rr[0], this.rr[1], this.rr[2]);
+    const gyro = Math.hypot(this.rr[0], this.rr[1], this.rr[2]);
+    this.rotMag = Math.max(gyro < 40 && this.qRate > 120 ? 0 : gyro, this.qRate);   // some phones report rad/s: fall back to orientation speed
     this.linMag = Math.hypot(this.lin[0], this.lin[1], this.lin[2]);
     this.energy = this.energy * 0.92 + this.linMag * 0.08;
     this.detect(now);
   }
 
-  /** Everything the games need, derived from the quaternion and the calibration. */
-  derive() {
-    const q = this.q;
-    const fW = rot(q, [0, 1, 0]), xW = rot(q, [1, 0, 0]), zW = rot(q, [0, 0, 1]);
-    const up = rot(conj(q), [0, 0, 1]);
-    const yaw = Math.atan2(fW[0], fW[1]);
-    const pitch = Math.asin(clamp(fW[2], -1, 1));
-    const yawRel = wrap(yaw - this.cal.yaw), pitchRel = pitch - this.cal.pitch;
-    const h = yawRel, cp = Math.cos(pitch);
-    const f3 = [cp * Math.sin(h), Math.sin(pitch), -cp * Math.cos(h)];
-    const RX = 26 * DEG / this.sens, RY = 15 * DEG / this.sens;
-    const px = clamp(yawRel / RX, -3, 3), py = clamp(pitchRel / RY, -3, 3);
-    const roll = Math.atan2(-xW[2], zW[2]);
-    const sa = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * DEG;
-    const steer = wrap(Math.atan2(-up[0], up[1]) + sa);
-    const lean = Math.asin(clamp(up[2], -1, 1)) - this.cal.lean;
-    return { fW, yaw, pitch, yawRel, pitchRel, f3, px, py, roll, steer, lean, up };
+  /** World vector -> TV frame (x right, y up, z toward the player), using the heading fixed at Centre. */
+  toTV(v) {
+    const sy = Math.sin(this.tv.yaw), cy = Math.cos(this.tv.yaw);
+    const fwd = v[0] * sy + v[1] * cy, right = v[0] * cy - v[1] * sy;
+    return [right, v[2], -fwd];
   }
 
-  /** "Centre": the current pose becomes straight-at-the-TV. */
-  center() {
-    const d = this.derive();
-    this.cal.yaw = d.yaw; this.cal.pitch = clamp(d.pitch, -40 * DEG, 40 * DEG);
-    this.cal.lean = Math.asin(clamp(d.up[2], -1, 1));
+  /** How far the phone is tilted to the side for the current grip (radians, right = positive). */
+  sideTilt(q, up, xW, zW) {
+    if (this.tv.axis === 'top') return Math.atan2(-xW[2], zW[2]);            // remote / flat grip: roll about the phone's top
+    return Math.atan2(-up[0], up[1]);                                         // upright grip: lean left/right in the screen plane
+  }
+
+  /** Everything the games need, derived from the orientation and the calibration. */
+  derive() {
+    const q = this.q, T = this.touch;
+    const fW = rot(q, [0, 1, 0]), xW = rot(q, [1, 0, 0]), zW = rot(q, [0, 0, 1]);
+    const up = rot(conj(q), [0, 0, 1]);
+    // the phone's top, in TV space: the blade direction in Blade Storm (upright phone = blade straight up)
+    let f3 = this.toTV(fW);
+    // aim: the phone axis that points at the TV (the top for a remote grip, the back for an upright grip)
+    const aW = this.tv.axis === 'top' ? fW : rot(q, [0, 0, -1]);
+    const a = this.toTV(aW);
+    const yawRel = Math.atan2(a[0], -a[2]), pitchRel = Math.asin(clamp(a[1], -1, 1)) - this.tv.pitch0;
+    // sideways also counts as TILTING the phone left/right (rolling it), not only turning it: that is what most
+    // people do, and gravity measures it on every phone. Flat/remote grip: roll about the top; upright: lean in the screen plane.
+    const sideRaw = this.sideTilt(q, up, xW, zW);
+    const sideRel = wrap(sideRaw - this.tv.side0);
+    const RX = 30 * DEG / this.sens, RR = 28 * DEG / this.sens, RY = 20 * DEG / this.sens;   // movement needed to reach the edge
+    let px = clamp(yawRel / RX + sideRel / RR, -1.6, 1.6), py = clamp(pitchRel / RY, -1.6, 1.6);
+    // light smoothing on the phone (the TV smooths again): removes hand shake without adding lag to real moves
+    const k = Math.min(1, .35 + Math.hypot(px - this.ptrS[0], py - this.ptrS[1]) * 3);
+    this.ptrS[0] += (px - this.ptrS[0]) * k; this.ptrS[1] += (py - this.ptrS[1]) * k;
+    px = this.ptrS[0]; py = this.ptrS[1];
+    if (T) {
+      px = T.px; py = T.py;
+      // touch: a sword that leans left/right and forward/back with your finger
+      const v = [px * 1.1, 1, -.35 - Math.max(0, py) * .6], L = Math.hypot(...v); f3 = [v[0] / L, v[1] / L, v[2] / L];
+    }
+    const roll = T && T.roll != null ? T.roll : Math.atan2(-xW[2], zW[2]);
+    // steering wheel: rotation of the phone in the plane of its screen, measured from the player's own neutral grip.
+    // Dead zone 3 deg, full lock at 38 deg. When the screen faces the sky the reading is unreliable: hold the last value.
+    const flatness = Math.hypot(up[0], up[1]);
+    const raw = flatness > .25 ? Math.atan2(-up[0], up[1]) : (this._raw != null ? this._raw : Math.PI / 2);
+    this._raw = raw;
+    const side = Math.abs(wrap(raw - Math.PI / 2)) < Math.abs(wrap(raw + Math.PI / 2)) ? Math.PI / 2 : -Math.PI / 2;
+    const neutral = this.cal.steer != null && Math.abs(wrap(this.cal.steer - side)) < 40 * DEG ? this.cal.steer : side;
+    const shape = (x, dzDeg, fullDeg, max) => { const sg = Math.sign(x), m = Math.max(0, Math.abs(x) - dzDeg * DEG) / ((fullDeg - dzDeg) * DEG); return sg * Math.min(max, .45 * m + .55 * m * m); };
+    const steer = T && T.steer != null ? T.steer : shape(wrap(raw - neutral), 3, 38, 1.1);
+    const lean = T && T.lean != null ? T.lean : shape(Math.asin(clamp(up[2], -1, 1)) - this.cal.lean, 4, 34, .95);
+    this.steerS += (steer - this.steerS) * .5; this.leanS += (lean - this.leanS) * .4;
+    const yaw = Math.atan2(fW[0], fW[1]), pitch = Math.asin(clamp(fW[2], -1, 1));
+    return { fW, yaw, pitch, yawRel, pitchRel, f3, px, py, roll, steer: this.steerS, lean: this.leanS, up, rawSteer: raw };
+  }
+
+  /** "Centre": the way the phone points now becomes straight at the TV. Works for any grip: if the phone's top is
+      level-ish (remote grip) the top is the aiming axis; if the phone is upright (sword grip) its back is. */
+  center(quiet = false) {
+    const q = this.q, top = rot(q, [0, 1, 0]), back = rot(q, [0, 0, -1]);
+    const ht = Math.hypot(top[0], top[1]), hb = Math.hypot(back[0], back[1]);
+    const ax = ht >= hb ? top : back;
+    this.tv.axis = ht >= hb ? 'top' : 'back';
+    this.tv.yaw = Math.atan2(ax[0], ax[1]); this.tv.set = true;
+    this.tv.pitch0 = clamp(Math.asin(clamp(ax[2], -1, 1)), -35 * DEG, 35 * DEG);
+    const up = rot(conj(q), [0, 0, 1]);
+    this.tv.side0 = this.sideTilt(q, up, rot(q, [1, 0, 0]), rot(q, [0, 0, 1]));
+    this.cal.lean = Math.asin(clamp(up[2], -1, 1));
+    // held like a wheel (landscape, within 40 deg of level): this exact grip becomes straight ahead
+    if (Math.hypot(up[0], up[1]) > .6) { const raw = Math.atan2(-up[0], up[1]); if (Math.min(Math.abs(wrap(raw - Math.PI / 2)), Math.abs(wrap(raw + Math.PI / 2))) < 40 * DEG) this.cal.steer = raw; }
+    this.ptrS = [0, 0]; this.steerS = 0; this.leanS = 0;
     this.d = this.derive();
-    this.emit({ e: 'cal' });
+    if (!quiet) this.emit({ e: 'cal' });
   }
 
   packet() {
+    this.d = this.derive();
     const d = this.d, b = new Float32Array(PK_LEN);
     b[PK.SEQ] = ++this.seq; b[PK.BTN] = this.buttons;
     b[PK.FX] = d.f3[0]; b[PK.FY] = d.f3[1]; b[PK.FZ] = d.f3[2];
     b[PK.PX] = d.px; b[PK.PY] = d.py; b[PK.ROLL] = d.roll; b[PK.STEER] = d.steer; b[PK.LEAN] = d.lean;
     b[PK.UX] = d.up[0]; b[PK.UY] = d.up[1]; b[PK.UZ] = d.up[2];
-    b[PK.ROT] = this.rotMag; b[PK.LIN] = this.linMag; b[PK.EN] = this.energy;
+    b[PK.ROT] = this.touch && this.touch.rot != null ? this.touch.rot : this.rotMag; b[PK.LIN] = this.linMag; b[PK.EN] = this.energy;
     return b.buffer;
   }
 
   /* ------------------------------------------------------------ gestures */
   detect(now) {
+    if (this.touch) return;          // touch controls fire their own gestures; ignore the hand's movement
     const G = this._g, d = this.d;
     // Swing: fast rotation. Fired ~70 ms in, with the direction the blade tip has moved.
     const sw = G.sw;

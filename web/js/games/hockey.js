@@ -24,7 +24,7 @@ export default async function create(ctx) {
   let time = timed ? 120 : 0, started = false, over = false, freeze = 0;
 
   ctx.hud.players([]); // custom scoreboard drawn on the table
-  ctx.layout(null, { kind: 'watch', text: 'Point at your half of the table', sub: 'Your mallet follows where the phone points. Tap Centre if it drifts.' });
+  ctx.layout(null, { kind: 'buttons', buttons: [], big: 'Point at your half of the table', hint: 'Your mallet follows where the phone points. Tap Centre if it drifts.', touch: { mode: 'slash', label: 'Your finger is the mallet', hint: 'The pad is your half of the table: slide your finger to move' } });
   const bg = document.createElement('canvas'); bg.width = W; bg.height = H; paintTable(bg.getContext('2d'));
 
   (async () => {

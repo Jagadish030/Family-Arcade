@@ -11,7 +11,8 @@ export default async function create(ctx) {
   const cv = ctx.canvas2d(), ps = ctx.players, A = ctx.audio, D = ctx.D, stencil = ctx.mode === 'stencil';
   const S = new Map(ps.map((p) => [p, { tank: 1, spraying: false, cells: 0, inside: 0, outside: 0, refillMsg: 0, lastX: 0, lastY: 0 }]));
   ctx.hud.players(ps, { digits: 3, label: stencil ? 'points' : 'percent' });
-  ctx.layout(null, { kind: 'buttons', hint: 'Point at the wall. Hold SPRAY. Shake to refill.', buttons: [{ id: 'spray', label: 'SPRAY', sub: 'hold' }], meter: { label: 'Paint 100%', value: 1, ink: '#12a150' } });
+  ctx.layout(null, { kind: 'buttons', hint: 'Point at the wall. Hold SPRAY. Shake to refill.', buttons: [{ id: 'spray', label: 'SPRAY', sub: 'hold' }], meter: { label: 'Paint 100%', value: 1, ink: '#12a150' }, touch: { mode: 'pad', extra: [{ e: 'shake', label: 'Refill' }], hint: 'Drag the pad to aim · hold SPRAY · tap REFILL when empty' } });
+  const pickups = []; let pickT = 6, final10 = false;
 
   const owner = new Int8Array(GW * GH).fill(-1);
   const mask = new Uint8Array(GW * GH); // stencil: 1 = inside
@@ -27,9 +28,9 @@ export default async function create(ctx) {
     await ctx.wait(2.4); await ctx.hud.countdown(3); started = true; A.music.play('action'); spLoop = A.loop('spray');
   })();
 
-  function stamp(p, x, y) {
+  function stamp(p, x, y, big = 0) {
     const s = S.get(p);
-    const r = 6.2; const cx = x / CELL, cy = y / CELL;
+    const r = big || (s.wide > 0 ? 10 : 6.2); const cx = x / CELL, cy = y / CELL;
     for (let gy = Math.floor(cy - r); gy <= Math.ceil(cy + r); gy++) for (let gx = Math.floor(cx - r); gx <= Math.ceil(cx + r); gx++) {
       if (gx < 0 || gy < 0 || gx >= GW || gy >= GH) continue;
       const d = Math.hypot(gx + .5 - cx, gy + .5 - cy); if (d > r || (d > r * .7 && Math.random() < .5)) continue;
@@ -85,6 +86,8 @@ export default async function create(ctx) {
       let anySpray = 0;
       if (started && !over) {
         time -= dt; ctx.hud.timer(time); if (time <= 0) end();
+        if (!final10 && time < 10) { final10 = true; ctx.hud.banner('Final 10 seconds!', { ms: 1200 }); A.sfx('tick'); }
+        pickT -= dt; if (pickT <= 0 && pickups.length < 2) { pickups.push({ kind: Math.random() < .55 ? 'bomb' : 'wide', x: rand(200, W - 200), y: rand(170, H - 180), t: 0 }); pickT = rand(6, 9); }
         for (const p of ps) {
           const s = S.get(p); const [ux, uy] = p.m.screen(); const x = ux * W, y = uy * H;
           // refill from shaking (continuous energy, so it feels like a real can)
@@ -96,6 +99,14 @@ export default async function create(ctx) {
             s.tank = Math.max(0, s.tank - dt * .26 * D); anySpray++;
             if (s.tank === 0) { A.sfx('miss', { pitch: 1.5, vol: .5 }); ctx.buzz(p, [40, 40, 40]); s.refillMsg = 2; }
           }
+          if (wants && s.tank > 0) for (let i = pickups.length - 1; i >= 0; i--) {
+            const pk = pickups[i]; if (Math.hypot(pk.x - x, pk.y - y) > 70) continue;
+            pickups.splice(i, 1); ctx.buzz(p, [30, 30, 60]); A.sfx('power');
+            if (pk.kind === 'bomb') { for (let k = 0; k < 7; k++) stamp(p, pk.x + rand(-140, 140), pk.y + rand(-110, 110), 9); stamp(p, pk.x, pk.y, 16); A.sfx('boom', { vol: .5 }); cv.shake(10); cv.pop(pk.x, pk.y - 80, 'PAINT BOMB!', { color: p.color.hex, shadow: null, size: 60 }); }
+            else { s.wide = 6; cv.pop(pk.x, pk.y - 80, 'WIDE NOZZLE', { color: p.color.hex, shadow: null, size: 56 }); }
+            cv.particles.burst(pk.x, pk.y, { n: 30, colors: [p.color.hex, '#fff'], speed: 600 });
+          }
+          if (s.wide > 0) s.wide -= dt;
           s.lastX = x; s.lastY = y;
           s.refillMsg = Math.max(0, s.refillMsg - dt);
           ctx.hud.score(p, score(p));
@@ -103,6 +114,12 @@ export default async function create(ctx) {
         }
       }
       spLoop && spLoop.set({ vol: anySpray ? .14 + anySpray * .04 : 0 });
+      for (const pk of pickups) {
+        pk.t += dt; const pulse = 1 + Math.sin(pk.t * 5) * .08, col = pk.kind === 'bomb' ? '#ff5a4e' : '#4cc9ff';
+        g.save(); g.shadowColor = col; g.shadowBlur = 30; g.fillStyle = 'rgba(10,14,26,.75)'; g.beginPath(); g.arc(pk.x, pk.y, 46 * pulse, 0, 7); g.fill();
+        g.lineWidth = 5; g.strokeStyle = col; g.stroke(); g.restore();
+        uiText(g, pk.kind === 'bomb' ? 'BOMB' : 'WIDE', pk.x, pk.y + 2, { size: 26, color: col });
+      }
       for (const p of ps) {
         if (!p.connected) continue; const s = S.get(p); const [ux, uy] = p.m.screen(); const x = ux * W, y = uy * H;
         drawMark(g, p.color, x, y, 20, { ring: true });
@@ -115,7 +132,7 @@ export default async function create(ctx) {
       cv.end(dt);
     },
     onButton(p, id, down) { if (id === 'spray') { const s = S.get(p); s.spraying = down; const [ux, uy] = p.m.screen(); s.lastX = ux * W; s.lastY = uy * H; } },
-    onEvent(p, ev) { if (ev.e === 'shake') { const s = S.get(p); if (s.tank < 1) { s.tank = Math.min(1, s.tank + .3); A.sfx('whoosh', { pitch: .7 }); A.sfx('pop', { pitch: .6 }); } } },
+    onEvent(p, ev) { if (ev.e === 'shake') { const s = S.get(p); if (s.tank < 1) { s.tank = Math.min(1, s.tank + .34); A.sfx('whoosh', { pitch: .7 }); A.sfx('pop', { pitch: .6 }); } } },
     destroy() { spLoop && spLoop.stop(); },
   };
   void pick; void clamp; void WALL;

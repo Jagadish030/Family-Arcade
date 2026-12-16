@@ -45,7 +45,7 @@ export default async function create(ctx) {
     return { p, hilt, g, dir: V(0, 1, 0), base: V(), tip: V(), hist: [], trail, N, score: 0, blocks: 0, combo: 0, bestCombo: 0, lives: 3, dronesHit: 0, col: new THREE.Color(p.color.hex), speed: 0 };
   });
   ctx.hud.players(ps, { digits: 5 });
-  ctx.layout(null, { kind: 'buttons', hint: 'Sword grip: hold the phone upright, screen facing you. Swing for purple orbs.', buttons: [], big: 'Hold your blade up' });
+  ctx.layout(null, { kind: 'buttons', hint: 'Hold the phone upright like a sword hilt, screen facing you. Tilt and swing it: the blade copies your phone.', buttons: [], big: 'Your phone is the blade', touch: { mode: 'slash', label: 'Your finger is the blade', hint: 'Drag to move your blade · swipe fast to smash purple orbs' } });
 
   /* ---------- drones and bolts ---------- */
   const drones = [], bolts = [];
@@ -56,12 +56,14 @@ export default async function create(ctx) {
     const eye = new THREE.Mesh(new THREE.CircleGeometry(.26, 20), flatMat(INK.paper)); eye.position.z = .53; g.add(eye);
     const pupil = new THREE.Mesh(new THREE.CircleGeometry(.12, 16), flatMat(INK.ink)); pupil.position.z = .55; g.add(pupil);
     const charge = glowSprite(0xff3355, .1, 1); charge.position.z = .6; g.add(charge);
-    const d = { g, ring, charge, x: rand(-3, 3), y: rand(1.6, 3.6), z: rand(-12, -18), t: rand(0, 6), cool: rand(1.2, 2.5) / D, chargeT: 0, hp: 1, alive: true, target: B[Math.floor(Math.random() * B.length)] };
+    const lg = new THREE.BufferGeometry().setFromPoints([V(), V()]);
+    const line = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xff3355, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); line.frustumCulled = false; scene.add(line);
+    const d = { g, ring, charge, line, aim: null, shots: 0, leaving: 0, x: rand(-3, 3), y: rand(1.6, 3.6), z: rand(-12, -18), t: rand(0, 6), cool: rand(1.2, 2.5) / D, chargeT: 0, hp: 1, alive: true, target: B[Math.floor(Math.random() * B.length)] };
     g.position.set(d.x, d.y, d.z); scene.add(g); drones.push(d); return d;
   }
   function fire(d) {
     const orb = mode !== 'reflect' && Math.random() < (.12 + wave * .03);
-    const b = d.target; const aim = b.hilt.clone().add(V(rand(-.75, .75), rand(.25, 1.35), 0)); aim.z = b.hilt.z - .25;
+    const b = d.target; const aim = d.aim || b.hilt.clone().add(V(rand(-.75, .75), rand(.25, 1.35), 0)); aim.z = b.hilt.z - .25; d.aim = null; d.line.material.opacity = 0;
     const from = d.g.position.clone().add(V(0, 0, .6));
     const vel = aim.clone().sub(from).normalize().multiplyScalar((orb ? 7 : 10) * D);
     const m = orb ? new THREE.Mesh(new THREE.SphereGeometry(.16, 12, 10), flatMat(0xb06bff)) : new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, .5, 8), flatMat(0xff3355));
@@ -76,7 +78,7 @@ export default async function create(ctx) {
   let started = false, over = false, wave = 0, time = mode === 'blitz' ? 60 : 0, toSpawn = 0, spawnT = 0;
   const lives = () => B.reduce((a, b) => a + b.lives, 0);
   (async () => {
-    ctx.hud.banner(mode === 'reflect' ? 'Reflect' : mode === 'blitz' ? 'Blitz' : 'Survival', { sub: 'Point at the TV and tap Centre, then hold the blade up', ms: 2600 });
+    ctx.hud.banner(mode === 'reflect' ? 'Reflect' : mode === 'blitz' ? 'Blitz' : 'Survival', { sub: 'Follow the red laser to block · swing hard to fire bolts back', ms: 2600, center: true });
     await ctx.wait(2.8); await ctx.hud.countdown(3); started = true; A.music.play('action'); nextWave();
   })();
   function nextWave() { wave++; toSpawn = Math.min(6, 1 + wave + (B.length - 1)); spawnT = .3; if (wave > 1) ctx.hud.banner(`Wave ${wave}`, { ms: 1100 }); }
@@ -92,7 +94,7 @@ export default async function create(ctx) {
     b.score += Math.round(pts); ctx.hud.score(b.p, b.score); ctx.hud.status(b.p, b.combo >= 5 ? `chain x${b.combo}` : '', 'good');
     A.sfx(bo.orb ? 'boom' : 'block', { pitch: 1 + Math.min(.5, b.combo * .02), vol: bo.orb ? .5 : 1 }); ctx.buzz(b.p, bo.orb ? 70 : 30);
     st.particles.burst(bo.m.position, { n: bo.orb ? 40 : 18, colors: bo.orb ? [0xb06bff, 0xffffff] : [0xff3355, 0xffb000, 0xffffff], speed: bo.orb ? 6 : 4, life: .5, gravity: -4 });
-    if (mode === 'reflect' && !bo.orb) {
+    if (!bo.orb && (mode === 'reflect' || b.speed >= 330)) {   // a hard swing sends the bolt back at the drones in every mode
       // bounce off the blade, nudged toward the nearest drone in front
       const cp = b.base.clone().lerp(b.tip, t); const n = bo.m.position.clone().sub(cp).normalize();
       const v = bo.vel.clone(); v.sub(n.clone().multiplyScalar(2 * v.dot(n))); if (v.z > -2) v.z = -Math.abs(v.z) - 4;
@@ -122,8 +124,15 @@ export default async function create(ctx) {
       const t = ctx.time;
       // blades follow the phones
       for (const b of B) {
-        const f = b.p.m.f; const want = V(f[0], f[1], f[2]).normalize();
-        if (want.y < -.2) want.y = -.2; want.normalize();
+        // the blade is the phone: it points where the top of the phone points (sword grip).
+        // If the phone is held like a remote (top aimed at the TV) the tip follows your aim instead.
+        const f = b.p.m.f, fv = V(f[0], f[1], f[2]).normalize();
+        const [sx, sy] = b.p.m.screen(false);
+        const tipAt = V(b.hilt.x * .4 + clamp((sx - .5) * 2, -1.15, 1.15) * 1.5, 1.5 + clamp((.5 - sy) * 2, -1, 1.15) * .95, b.hilt.z - 1.05);
+        const aimDir = tipAt.sub(b.hilt).normalize();
+        const w = clamp((-fv.z - .6) / .25, 0, 1);
+        const want = fv.multiplyScalar(1 - w).add(aimDir.multiplyScalar(w)).normalize();
+        if (want.y < -.25) { want.y = -.25; want.normalize(); }
         b.dir.lerp(want, 1 - Math.exp(-dt * 30)).normalize();
         b.g.quaternion.setFromUnitVectors(V(0, 1, 0), b.dir);
         b.base.copy(b.hilt).add(b.dir.clone().multiplyScalar(.1)); b.tip.copy(b.hilt).add(b.dir.clone().multiplyScalar(1.45));
@@ -144,8 +153,16 @@ export default async function create(ctx) {
           d.t += dt; d.g.position.set(d.x + Math.sin(d.t * .7) * 1.6, d.y + Math.sin(d.t * 1.3) * .3, d.z); d.ring.rotation.z += dt * 2;
           d.g.lookAt(camera.position);
           d.cool -= dt;
-          if (d.cool < .6 && d.cool > 0) { d.charge.scale.setScalar(.2 + (.6 - d.cool) * 1.8); }
-          if (d.cool <= 0) { fire(d); d.cool = rand(1.6, 3) / D / (1 + wave * .08); d.charge.scale.setScalar(.1); }
+          if (d.cool < .75 && d.cool > 0) {
+            d.charge.scale.setScalar(.2 + (.75 - d.cool) * 1.5);
+            // a thin laser shows where the shot will land, so you can get your blade there in time
+            if (!d.aim) { const b = d.target; d.aim = b.hilt.clone().add(V(rand(-.75, .75), rand(.25, 1.35), 0)); d.aim.z = b.hilt.z - .25; }
+            const pa = d.line.geometry.attributes.position; const from = d.g.position;
+            pa.setXYZ(0, from.x, from.y, from.z + .6); pa.setXYZ(1, d.aim.x, d.aim.y, d.aim.z); pa.needsUpdate = true;
+            d.line.material.opacity = .25 + (.75 - d.cool) * .8;
+          }
+          if (d.leaving) { d.leaving += dt; d.y += dt * 3; d.z -= dt * 8; if (d.leaving > 2) { d.alive = false; scene.remove(d.g); scene.remove(d.line); } continue; }
+          if (d.cool <= 0) { fire(d); if (++d.shots >= 3 + wave && mode !== 'blitz') { d.leaving = .001; d.line.material.opacity = 0; } d.cool = rand(1.6, 3) / D / (1 + wave * .08); d.charge.scale.setScalar(.1); }
           // in reflect mode, drones take turns being the target for variety
           if (Math.random() < dt * .1) d.target = pick(B);
         }
@@ -156,7 +173,7 @@ export default async function create(ctx) {
         const prev = bo.m.position.clone(); bo.m.position.addScaledVector(bo.vel, dt);
         if (bo.reflected) {
           for (const d of drones) if (d.alive && d.g.position.distanceTo(bo.m.position) < .95) {
-            d.alive = false; bo.alive = false; scene.remove(d.g); scene.remove(bo.m);
+            d.alive = false; bo.alive = false; scene.remove(d.g); scene.remove(d.line); scene.remove(bo.m);
             const o = bo.owner; o.dronesHit++; o.score += 400; ctx.hud.score(o.p, o.score); A.sfx('boom'); st.shake(.15);
             st.particles.burst(d.g.position, { n: 60, colors: [0xffb000, 0xe4007c, 0xffffff], speed: 9, life: .9 }); ctx.buzz(o.p, 90);
           }
@@ -165,7 +182,7 @@ export default async function create(ctx) {
         }
         // blade contact: check the swept segment against the blade
         let hitBlade = null, tt = 0;
-        for (const b of B) { for (const s of [0, .5, 1]) { const q = prev.clone().lerp(bo.m.position, s); const [d, t2] = segDist(q, b.base, b.tip); if (d < (bo.orb ? .26 : .2)) { hitBlade = b; tt = t2; break; } } if (hitBlade) break; }
+        for (const b of B) { for (const s of [0, .5, 1]) { const q = prev.clone().lerp(bo.m.position, s); const [d, t2] = segDist(q, b.base, b.tip); if (d < (bo.orb ? .34 : .28) * (ctx.diff === 'easy' ? 1.25 : 1)) { hitBlade = b; tt = t2; break; } } if (hitBlade) break; }
         if (hitBlade) { const r = blocked(bo, hitBlade, tt); if (r === true) { bo.alive = false; scene.remove(bo.m); continue; } if (r === 'keep') continue; }
         if (bo.m.position.z > bo.b.hilt.z + .35) { bo.alive = false; scene.remove(bo.m); hurt(bo.b); }
       }

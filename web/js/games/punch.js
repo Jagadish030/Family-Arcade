@@ -11,7 +11,7 @@ export default async function create(ctx) {
   const n = ps.length, colW = W / n;
   const S = new Map(ps.map((p, i) => [p, { i, best: 0, tries: 0, count: 0, puck: 0, puckV: 0, bell: 0, bag: 0, bagV: 0, rt: [], foul: 0, lit: false, litAt: 0, waitT: 0, done: false, hp: 100, robot: 100, rState: 'guard', rT: 2, hits: 0, blocks: 0, taken: 0, flash: 0 }]));
   ctx.hud.players(ps, { digits: mode === 'reflex' ? 3 : 4, label: { power: 'best power', speed: 'punches', reflex: 'best ms', spar: 'robot health' }[mode] });
-  ctx.layout(null, { kind: 'buttons', hint: 'Grip the phone firmly (wrist strap!). Punch straight toward the TV.', buttons: [], big: mode === 'spar' ? 'Punch · raise the phone to block' : 'Punch!' });
+  ctx.layout(null, { kind: 'buttons', hint: 'Grip the phone firmly (wrist strap!). Punch straight toward the TV.', buttons: mode === 'spar' ? [{ id: 'block', label: 'BLOCK', sub: 'or raise the phone upright', alt: true }] : [], big: mode === 'spar' ? 'Punch · raise the phone to block' : 'Punch!', touch: { mode: 'punch', label: mode === 'speed' ? 'Tap fast!' : 'Tap to punch', hint: mode === 'spar' ? 'Tap the pad to punch · hold BLOCK when the robot winds up' : 'Tap the pad: a sharp, quick tap hits hardest' } });
   const BELL = { easy: 3.4, normal: 4.4, hard: 5.4 }[ctx.diff];
   let time = mode === 'speed' ? 20 : 0, started = false, over = false, round = 0;
   const rounds = 8;
@@ -137,7 +137,7 @@ export default async function create(ctx) {
         if (mode === 'spar') for (const p of ps) {
           const s = S.get(p); if (s.robot <= 0 || s.hp <= 0) continue; s.rT -= dt; s.flash = Math.max(0, s.flash - dt);
           if (s.rT <= 0) {
-            if (s.rState === 'wind') { const up = p.m.f[1] > .7; if (up) { s.blocks++; A.sfx('block'); cv.pop(colW * (s.i + .5), 760, 'Blocked!', { size: 60 }); ctx.buzz(p, 30); } else { s.hp = Math.max(0, s.hp - 15); s.taken++; A.sfx('hit'); ctx.hud.flash(C.red, .25); ctx.buzz(p, [120, 50, 120]); cv.shake(10); if (s.hp <= 0) { cv.pop(colW * (s.i + .5), 300, 'Down!', { size: 100, color: C.paper, shadow: C.red }); checkSpar(); } } s.rState = 'guard'; s.rT = rand(.8, 1.6) / D; }
+            if (s.rState === 'wind') { const up = p.m.up[1] > .7 || ctx.btn(p, 'block'); if (up) { s.blocks++; A.sfx('block'); cv.pop(colW * (s.i + .5), 760, 'Blocked!', { size: 60 }); ctx.buzz(p, 30); } else { s.hp = Math.max(0, s.hp - 15); s.taken++; A.sfx('hit'); ctx.hud.flash(C.red, .25); ctx.buzz(p, [120, 50, 120]); cv.shake(10); if (s.hp <= 0) { cv.pop(colW * (s.i + .5), 300, 'Down!', { size: 100, color: C.paper, shadow: C.red }); checkSpar(); } } s.rState = 'guard'; s.rT = rand(.8, 1.6) / D; }
             else if (s.rState === 'guard') { s.rState = Math.random() < .55 ? 'open' : 'wind'; s.rT = s.rState === 'open' ? rand(.9, 1.6) / D : rand(.7, 1.0) / D; if (s.rState === 'wind') A.sfx('power', { pitch: .6, vol: .5 }); }
             else { s.rState = 'guard'; s.rT = rand(.6, 1.4); }
           }

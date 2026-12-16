@@ -52,7 +52,32 @@ body.mouse{cursor:default}
 @keyframes pulse{50%{opacity:.45}}
 @keyframes sheen{0%,60%{background-position:120% 0}100%{background-position:-120% 0}}
 
-.grid{position:absolute;left:6rem;right:6rem;top:23.6rem;display:grid;grid-template-columns:repeat(6,1fr);gap:2.4rem 2.2rem;perspective:120rem}
+.grid{position:absolute;left:6rem;right:6rem;top:23.6rem;display:grid;grid-template-columns:1.85fr repeat(5,1fr);grid-auto-rows:21.4rem;gap:2.4rem 2.2rem;perspective:120rem}
+/* spotlight: the highlighted game, large */
+.spot{--c:#4cc9ff;grid-column:1;grid-row:1 / span 3;border-radius:calc(var(--r) * 1.3);position:relative;overflow:hidden;padding:3.4rem 3.4rem 3rem;display:flex;flex-direction:column;
+  background:radial-gradient(60rem 40rem at 50% 0%,color-mix(in srgb,var(--c) 34%,transparent),transparent 70%),linear-gradient(180deg,#111a3c,#0a0f24);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);box-shadow:0 2rem 5rem rgba(0,0,0,.5)}
+.sp-art{position:relative;width:22rem;height:22rem;margin:0 auto 2.4rem;display:grid;place-items:center}
+.sp-ring{position:absolute;inset:0;border-radius:50%;border:.3rem solid color-mix(in srgb,var(--c) 60%,transparent);border-top-color:transparent;border-left-color:transparent;animation:spSpin 9s linear infinite}
+.sp-ring:after{content:"";position:absolute;inset:2rem;border-radius:50%;border:1px dashed rgba(255,255,255,.18)}
+.sp-med{width:15rem;height:15rem;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--c) 45%,#1a2350),#0b1128 75%);animation:spFloat 4s ease-in-out infinite}
+.sp-med svg{width:9.6rem;height:9.6rem}
+.sp-med svg *{fill:none!important;stroke:#fff!important;stroke-width:2.2px!important;stroke-linecap:round!important;stroke-linejoin:round!important;stroke-dasharray:none!important;opacity:1!important}
+.sp-tag{font:600 2rem/1 var(--ui);letter-spacing:.24em;text-transform:uppercase;color:color-mix(in srgb,var(--c) 70%,#fff)}
+.sp-title{font:600 7.4rem/.92 var(--display);letter-spacing:.02em;text-transform:uppercase;color:var(--text);margin:.8rem 0 1.2rem}
+.sp-line{font:500 2.4rem/1.35 var(--ui);color:var(--text-2);margin:0 0 2.2rem}
+.sp-chips{display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:2rem}
+.sp-chips span{font:600 2.2rem/1 var(--display);letter-spacing:.08em;text-transform:uppercase;padding:.9rem 1.6rem .6rem;border-radius:3rem;background:rgba(255,255,255,.07);border:1px solid var(--line-2);color:var(--text)}
+.sp-chips .mo{color:var(--gold);border-color:color-mix(in srgb,var(--gold) 50%,transparent)}
+.sp-chips .to{color:var(--sky);border-color:color-mix(in srgb,var(--sky) 50%,transparent)}
+.sp-modes{margin-top:auto;display:grid;gap:.8rem}
+.sp-modes span{display:flex;align-items:center;gap:1.2rem;font:600 2.6rem/1 var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--text-2);padding:1rem 1.4rem .7rem;background:rgba(255,255,255,.035);border-radius:1rem}
+.sp-modes span:before{content:"";width:1rem;height:1rem;border-radius:50%;background:var(--c);flex:none;margin-top:-.3rem}
+.spot.swap .sp-title,.spot.swap .sp-line,.spot.swap .sp-art{animation:spIn .45s var(--ease) both}
+.spot.swap .sp-line{animation-delay:.05s}
+@keyframes spIn{from{opacity:0;transform:translateY(1.6rem)}}
+@keyframes spSpin{to{transform:rotate(360deg)}}
+@keyframes spFloat{50%{transform:translateY(-1rem)}}
+@media (prefers-reduced-motion:reduce){.sp-ring,.sp-med,.spot.swap *{animation:none!important}}
 .lab{--c:#4cc9ff;height:21.4rem;border-radius:var(--r);position:relative;transition:transform .45s var(--ease),box-shadow .45s var(--ease),opacity .35s,filter .35s;
   background:linear-gradient(160deg,color-mix(in srgb,var(--c) 26%,#0e1630) 0%,#0b1128 62%);border:1px solid var(--line);box-shadow:0 1.2rem 3rem rgba(0,0,0,.4);overflow:hidden}
 @supports not (background:color-mix(in srgb,red 50%,blue)){.lab{background:linear-gradient(160deg,#18224a 0%,#0b1128 62%)}}

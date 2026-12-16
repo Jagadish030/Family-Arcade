@@ -34,7 +34,7 @@ export default async function create(ctx) {
     A.music.play('chill'); await ctx.wait(2.6); startTurn();
   })();
 
-  function aimLayout(p) { ctx.layout(p, { kind: 'buttons', hint: 'Hold AIM, point at the board, flick forward to throw.', buttons: [{ id: 'aim', label: 'AIM', sub: 'hold, then flick', round: true }] }); }
+  function aimLayout(p) { ctx.layout(p, { kind: 'buttons', hint: 'Hold AIM, point at the board, flick forward to throw.', buttons: [{ id: 'aim', label: 'AIM', sub: 'hold, then flick', round: true }], touch: { mode: 'throw', aimBtn: 'aim', hide: ['aim'], label: 'Drag to aim · flick up to throw', hint: 'Drag to aim at the board, then flick up the pad. A medium flick flies straight; soft drops low, hard flies high.' } }); }
   function startTurn() {
     cur = ps[turn]; const s = S.get(cur); s.turnStart = s.left; dartsThisTurn = 0; stuck.length = 0; phase = 'aim';
     ctx.hud.active(cur);

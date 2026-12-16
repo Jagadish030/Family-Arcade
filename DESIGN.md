@@ -1,6 +1,6 @@
 ---
 name: Family Arcade
-description: Eighteen living-room games on the TV, played with the phones already in everyone's pocket.
+description: Thirteen living-room games on the TV, played with the phones already in everyone's pocket (motion or touch).
 colors:
   board: "#1c2fa8"
   board-deep: "#111d73"
@@ -148,7 +148,7 @@ components:
 
 > **TV direction changed on 2026-12-11: "Night Arena".** The owner found the cracker-box print look static and cartoonish
 > and asked for a premium, dynamic game UI. The TV (library, intro, HUD, results, 3D and 2D games) now follows the
-> Night Arena rules below; the cracker-box sections further down describe the **phone controller only**, which still uses them.
+> Night Arena rules below. **2026-12-12: the phone controller moved to Night Arena as well** (dark stage lit by the player's colour, Teko display type, Hind for body text, rounded 3D-press buttons, touch pads). The cracker-box sections further down are historical.
 >
 > **Night Arena (TV)**
 > - Stage: deep night gradient `#04060d` → `#0e1630`, two slow drifting light pools, faint light motes. No halftone, no keylines.

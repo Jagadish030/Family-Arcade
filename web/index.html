@@ -2,44 +2,45 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#1c2fa8">
+<meta name="theme-color" content="#080d1f">
 <title>Family Arcade</title>
-<meta name="description" content="Eighteen living-room games for the TV. Your phone is the controller.">
+<meta name="description" content="Thirteen living-room games for the TV. Your phone is the controller: motion or touch.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="preload" href="fonts/yatra-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/teko-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/base.css">
 <style>
-html,body{overflow:auto}
-body{min-height:100%;display:flex;padding:96px 18px 28px;background:var(--board);background-image:var(--halftone);background-size:9px 9px}
-.label{position:relative;margin:auto;width:min(560px,100%);background:var(--paper);color:var(--ink);border:4px solid var(--ink);box-shadow:10px 10px 0 var(--pink);padding:34px 28px 28px;text-align:center}
-.label:before{content:"";position:absolute;inset:8px;border:2px solid var(--ink);pointer-events:none}
-.burst{width:118px;height:118px;margin:-92px auto 6px;display:block}
-h1{font:400 clamp(44px,11vw,64px)/1 var(--display);color:var(--pink);-webkit-text-stroke:2px var(--ink);text-shadow:4px 4px 0 var(--gold)}
-.lead{font:600 18px/1.45 var(--ui);margin:14px auto 24px;max-width:34ch;color:var(--paper-ink)}
-.picks{display:grid;gap:14px}
-.pick{display:flex;align-items:center;gap:16px;text-align:left;text-decoration:none;color:var(--ink);background:var(--gold);border:4px solid var(--ink);box-shadow:5px 5px 0 var(--ink);padding:14px 18px;transition:transform .06s,box-shadow .06s}
-.pick:active{transform:translate(4px,4px);box-shadow:1px 1px 0 var(--ink)}
-.pick:focus-visible{outline:4px solid var(--pink);outline-offset:4px}
-.pick.alt{background:var(--paper)}
-.pick svg{flex:none;width:44px;height:44px}
-.pick b{display:block;font:400 26px/1.05 var(--display)}
-.pick span{display:block;font:600 15px/1.35 var(--ui);margin-top:3px}
-.foot{margin-top:22px;font:700 12px var(--ui);letter-spacing:.12em;text-transform:uppercase;color:var(--paper-ink)}
+@font-face{font-family:Teko;font-style:normal;font-weight:600;font-display:swap;src:url(fonts/teko-600.woff2) format("woff2")}
+html,body{background:#04060d;color:#eef2ff}
+body{min-height:100%;display:flex;padding:40px 18px 28px;
+  background:linear-gradient(180deg,#0c1430 0%,#080d1f 45%,#04060d 100%)}
+main{margin:auto;width:100%;max-width:480px;text-align:center}
+.emblem{width:96px;height:96px;margin:0 auto 10px;display:block;filter:drop-shadow(0 10px 18px rgba(0,0,0,.5))}
+h1{font:600 64px/.9 Teko,sans-serif;letter-spacing:.02em;text-transform:uppercase}
+h1 em{font-style:normal;color:#f6c453}
+.lead{font:500 17px/1.5 Hind,sans-serif;margin:14px auto 26px;max-width:34ch;color:#a9b3d6}
+.picks{display:grid;gap:12px}
+.pick{display:flex;align-items:center;gap:16px;text-align:left;text-decoration:none;color:#eef2ff;background:rgba(14,21,46,.9);border:1px solid rgba(255,255,255,.18);border-radius:20px;padding:16px 18px;transition:transform .15s,border-color .15s}
+.pick:hover,.pick:focus-visible{transform:translateY(-2px);border-color:#f6c453;outline:none}
+.pick.main{background:linear-gradient(180deg,#ffdf8e,#f6c453);color:#1a1204;border-color:transparent;box-shadow:0 12px 26px rgba(0,0,0,.45)}
+.pick svg{width:44px;height:44px;flex:none}
+.pick b{display:block;font:600 30px/1 Teko,sans-serif;letter-spacing:.04em;text-transform:uppercase}
+.pick span span{display:block;font:500 14px/1.4 Hind,sans-serif;opacity:.8;margin-top:2px}
+.foot{margin-top:22px;font:500 13px Hind,sans-serif;color:#a3acd0}
 @media (prefers-reduced-motion:reduce){.pick{transition:none}}
 </style>
 </head><body>
-<main class="label">
-  <svg class="burst" viewBox="0 0 120 120" aria-hidden="true"><path fill="#111" d="M63 6l9 16 17-7 1 18 18 2-8 16 15 11-15 10 8 17-18 1-2 18-16-8-10 15-10-15-17 7-1-18-18-1 8-17-15-10 15-11-8-16 18-2 2-18 16 7z"/><path fill="#ffb000" stroke="#111" stroke-width="3" stroke-linejoin="round" d="M60 3l9 16 17-7 1 18 18 2-8 16 15 11-15 10 8 17-18 1-2 18-16-8-10 15-10-15-17 7-1-18-18-1 8-17-15-10 15-11-8-16 18-2 2-18 16 7z"/><text x="60" y="66" text-anchor="middle" font-family="Yatra One" font-size="34" fill="#f4e9d4" stroke="#111" stroke-width="5" paint-order="stroke">18</text></svg>
-  <h1>Family Arcade</h1>
-  <p class="lead">Eighteen games for the big screen. Everyone plays with their own phone: swing it, aim it, steer it, move with it.</p>
+<main>
+  <svg class="emblem" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="emg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe7ae"/><stop offset="1" stop-color="#e0a53a"/></linearGradient></defs><path d="M60 6 L106 32 V88 L60 114 L14 88 V32 Z" fill="#0d1532" stroke="url(#emg)" stroke-width="4" stroke-linejoin="round"/><text x="60" y="80" text-anchor="middle" font-family="Teko" font-weight="600" font-size="52" fill="#fff">FA</text></svg>
+  <h1>Family <em>Arcade</em></h1>
+  <p class="lead">Thirteen games for the big screen. Everyone plays with their own phone: swing it and aim it, or use the touch controls.</p>
   <div class="picks">
-    <a class="pick" id="phone" href="play.html">
-      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="13" y="3" width="22" height="42" rx="5" fill="#f4e9d4" stroke="#111" stroke-width="4"/><rect x="17" y="9" width="14" height="26" fill="#1c2fa8"/><circle cx="24" cy="40" r="2" fill="#111"/></svg>
+    <a class="pick main" id="phone" href="play.html">
+      <svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3"><rect x="14" y="4" width="20" height="40" rx="5"/><path d="M21 38h6"/></svg>
       <span><b>I'm a player</b><span>Use this phone as a controller. You'll need the 4-letter code from the TV.</span></span></a>
-    <a class="pick alt" id="tv" href="tv.html">
-      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="7" width="42" height="28" rx="3" fill="#1c2fa8" stroke="#111" stroke-width="4"/><path d="M16 43h16M24 35v8" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>
+    <a class="pick" id="tv" href="tv.html">
+      <svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3"><rect x="4" y="8" width="40" height="26" rx="3"/><path d="M16 42h16M24 34v8" stroke-linecap="round"/></svg>
       <span><b>This is the TV</b><span>Show the games here. Open it on the TV, or a laptop plugged into one.</span></span></a>
   </div>
   <p class="foot">Android phones work best in Chrome</p>
@@ -47,7 +48,7 @@ h1{font:400 clamp(44px,11vw,64px)/1 var(--display);color:var(--pink);-webkit-tex
 <script>
   // a phone sees the player button first and in gold; a big screen sees the TV button first
   const phone = matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 700;
-  if (!phone) { const a = document.getElementById('phone'), b = document.getElementById('tv'); b.parentNode.insertBefore(b, a); a.classList.add('alt'); b.classList.remove('alt'); }
+  if (!phone) { const a = document.getElementById('phone'), b = document.getElementById('tv'); b.parentNode.insertBefore(b, a); a.classList.remove('main'); b.classList.add('main'); }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body></html>

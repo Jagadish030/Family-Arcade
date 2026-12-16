@@ -40,7 +40,7 @@ export default async function create(ctx) {
 
   const page = document.createElement('canvas'); page.width = W; page.height = H; paintPage(page.getContext('2d'));
 
-  const drawLayout = (hint) => ({ kind: 'draw', hint, buttons: [{ id: 'draw', label: 'DRAW', sub: 'hold to paint' }], palette: copy ? null : PALETTE, color: 0, tools: [{ id: 'undo', label: 'Undo', icon: 'undo' }, { id: 'clear', label: 'Clear', icon: 'trash' }] });
+  const drawLayout = (hint) => ({ kind: 'draw', hint, touch: { mode: 'draw', drawBtn: 'draw', label: 'Draw with your finger', hint },  buttons: [{ id: 'draw', label: 'DRAW', sub: 'hold to paint' }], palette: copy ? null : PALETTE, color: 0, tools: [{ id: 'undo', label: 'Undo', icon: 'undo' }, { id: 'clear', label: 'Clear', icon: 'trash' }] });
 
   async function nextRound() {
     round++;

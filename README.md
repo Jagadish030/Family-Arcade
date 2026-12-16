@@ -1,11 +1,13 @@
 # Family Arcade
 
-Eighteen living-room games for the TV. Everyone plays with their own phone: swing it, aim it, steer it, move with it.
+Thirteen living-room games for the TV. Everyone plays with their own phone: swing it, aim it and steer it, or switch to on-screen touch controls.
 The TV shows the game; each phone is a motion controller (up to 8 players). No app is needed on the phones; they use Chrome.
 
 Built for a Sony Bravia 3 (Google TV) and Android phones such as the vivo V40 Pro.
 
 **Play now:** https://j-family-arcade.netlify.app/ (open `tv.html` on the TV, or scan its QR code with each phone)
+
+**Backup link (GitHub Pages):** https://jagadish030.github.io/Family-Arcade/
 
 ## What is in this folder
 
@@ -39,7 +41,7 @@ No TV app? Open `https://something.netlify.app/tv.html` in the TV's browser, or 
 
 ## 3. Play
 
-1. Open Family Arcade on the TV. It shows all 18 games and a ticket in the corner with a **QR code** and a **4-letter code**.
+1. Open Family Arcade on the TV. It shows all 13 games and a ticket in the corner with a **QR code** and a **4-letter code**.
 2. On each phone, scan the QR code with the camera (or open the website and type the code). Type a name.
 3. The first phone to join is the **host**: it picks the game, mode and difficulty. The others see what is coming.
 4. Before a game, everyone points their phone at the TV and taps **Centre**. Tap it again any time aim drifts.
@@ -52,33 +54,26 @@ No TV app? Open `https://something.netlify.app/tv.html` in the TV's browser, or 
 - Keep the phone's screen on and the app in front; the controller asks the phone not to sleep.
 - Swinging and punching games: hold the phone firmly, ideally with a wrist strap, and keep clear of the TV and other people.
 - If aim feels too fast or slow, change **Aim speed** in the phone's settings (the gear on the game list).
+- **Motion or Touch:** every player picks their own controls (game intro screen, settings, or the chip in the top bar during a game). Touch gives a trackpad, a steering slider, a flight stick or swipe controls, depending on the game.
+- Aiming works like a TV air-mouse: turn the phone and the cursor follows. Tap **Centre** if it drifts. Steering has a small dead zone and needs about 35° of turn for full lock.
 
 ## The games
 
-| No. | Game | Grip | Players | How you play | Modes |
+| No. | Game | Players | How you play (motion) | Touch | Modes |
 |---|---|---|---|---|---|
-| 1 | Blade Storm | Sword | 1–2 | Block drone bolts with a light blade; a fast swing breaks purple orbs | Survival · Reflect · Blitz |
-| 2 | Sky Glide | Wheel | 1–6, taking turns | Bank and dive a glider through rings and stars | Ring Run · Star Hunt · Canyon |
-| 3 | Turbo Wheel | Wheel | 1–2, split screen | Steer like a wheel, GAS and BRAKE thumbs, shake for nitro | Grand Prix · Time Attack (ghost car) · Highway |
-| 4 | Target Rush | Remote | 1–6 | Point and fire at a fairground shooting booth | Fairground · Quick Draw · Sharpshooter |
-| 5 | Sky Sketch | Remote | 1–8 | Draw in the air; everyone else guesses on their phone | Draw & Guess · Copy Cat |
-| 6 | Spray Wars | Remote | 1–4 | Spray paint the wall, shake to refill | Turf · Stencil |
-| 7 | Beat Slash | Sword | 1–2 | Slash blocks in the arrow's direction, on the beat | Monsoon · Night Bazaar · Cracker |
-| 8 | Slice Fest | Hand | 1–4 | Sweep through fruit; never slice the firecrackers | Classic · Rush · Calm |
-| 9 | Sky Sprint | Remote | 1–6 | Twist to change lanes, flick up to jump, swing to slash | Endless · 1 km Dash · Gauntlet |
-| 10 | Smash Court | Racket | 1–2 | Swing at the right moment; timing aims, swing speed is power | Match · Rally · Targets |
-| 11 | Strike Lane | Hand | 1–6, taking turns | Hold GRIP, swing your arm, let go; twist to curve | 10 Frames · Quick 3 · Spare Hunt |
-| 12 | Power Punch | Hand | 1–6 | Punch toward the TV | Power · Speed Bag · Reflex · Sparring |
-| 13 | Bullseye | Remote | 1–6, taking turns | Hold AIM, flick forward to throw | 301 · Round the Clock · High Score |
-| 14 | Rune Caster | Remote | 1–2 | Hold CAST and draw a rune in the air | Defend · Speed Cast · Duel |
-| 15 | Star Crew | Remote | 1–4, together | One ship, everyone has a job: pilot, gunner, engineer, shield | Mission · Endless · Rock Run |
-| 16 | Glide Hockey | Remote | 1–4 | Point to move your mallet | First to 7 · 2 Minutes · Chaos |
-| 17 | Move Master | Hand | 1–8 | Point up, tilt, shake, punch, jump, spin, freeze, but only when told | Master Says · Fastest · Memory |
-| 18 | Fit Rush | Body | 1–8 | The phone counts squats, jacks, high knees, punches and jumps | 60 Seconds · Circuit · Race to 20 |
-
-The numbers match the labels on the TV. They cover games 1, 2, 3, 5, 8, 9, 10, 11, 12, 13, 17, 18, 21, 26, 29, 30, 32 and 36 from the original idea list.
-
-Difficulty (Easy, Normal, Hard) changes speed, timing windows and how clever the computer is.
+| 1 | Blade Storm | 1–2 | Sweep the phone to move a light blade into drone bolts; a red laser shows where each shot lands; swing hard to fire bolts back | Finger is the blade | Survival · Reflect · Blitz |
+| 2 | Slice Fest | 1–4 | Sweep fast through flying fruit; golden fruit +50; never the firecrackers | Swipe on the pad | Classic · Rush · Calm |
+| 3 | Wing Shot | 1–6 | Birds burst from the reeds at dusk: aim and fire; golden birds, protected owls, geese formations, power-up balloons | Trackpad + FIRE | Open Season · Two Shells · Flock Frenzy |
+| 4 | Sky Sketch | 1–8 | Draw on the TV, everyone else guesses on their phones | Draw with your finger | Draw & Guess · Copy Cat |
+| 5 | Spray Wars | 1–4 | Spray the wall in your colour; grab paint bombs and wide nozzles; shake to refill | Trackpad + REFILL | Turf · Stencil |
+| 6 | Sky Glide | 1–6 | Fly a sailplane through rings; a chevron points to the next one | Flight stick | Ring Run · Star Hunt · Canyon |
+| 7 | Turbo Wheel | 1–2 | Steer like a wheel, with gentle corner assist on Easy/Normal | Steering slider | Grand Prix · Time Attack · Highway |
+| 8 | Sky Sprint | 1–6 | Twist to change lanes, flick up to jump, swing to slash | Swipes | Endless · 1 km Dash · Gauntlet |
+| 9 | Glide Hockey | 1–4 | Air hockey; your mallet follows your aim | Finger is the mallet | First to 7 · 2 Minutes · Chaos |
+| 10 | Bumper Brawl | 1–8 | Bumper cars on a floating arena; shove everyone off; bots fill in | Steering slider + GO/DASH | Last Car Rolling · Crown Chase · Meltdown |
+| 11 | Strike Lane | 1–6 | Hold GRIP, swing, let go; twist to curve | Drag to aim, flick up | 10 Frames · Quick 3 · Spare Hunt |
+| 12 | Bullseye | 1–6 | Hold AIM, flick to throw | Drag to aim, flick up | 301 · Round the Clock · High Score |
+| 13 | Power Punch | 1–6 | Punch toward the TV | Tap or swipe the pad | Power · Speed Bag · Reflex · Sparring |
 
 ## Testing on this PC
 

@@ -67,7 +67,7 @@ export default async function create(ctx) {
   }
 
   ctx.hud.players(ps, { digits: 5 });
-  ctx.layout(null, { kind: 'buttons', hint: 'Point at the TV. Twist to change lanes, flick up to jump, swing to slash.', buttons: [], big: 'Twist · flick up · swing' });
+  ctx.layout(null, { kind: 'buttons', hint: 'Point at the TV. Twist your wrist to change lanes, flick up to jump, swing to slash.', buttons: [], big: 'Twist · flick up · swing', touch: { mode: 'lanes', label: 'Swipe ← → ↑ · tap', hint: 'Swipe left or right to change lanes · swipe up to jump · tap to slash' } });
   let started = false, over = false, ending = false, T = 0, camD = 0;
 
   (async () => {
@@ -102,9 +102,13 @@ export default async function create(ctx) {
         const p = r.p;
         // lane from wrist roll, with hysteresis
         const roll = p.m.roll;
-        if (r.lane === 1) { if (roll > .36) r.lane = 2; else if (roll < -.36) r.lane = 0; }
-        else if (r.lane === 2) { if (roll < .16) r.lane = roll < -.36 ? 0 : 1; }
-        else if (r.lane === 0) { if (roll > -.16) r.lane = roll > .36 ? 2 : 1; }
+        // a deliberate twist (about 29 deg) moves you a lane; you must come most of the way back before it counts again
+        const IN = .5, OUT = .22;
+        const was = r.lane;
+        if (r.lane === 1) { if (roll > IN) r.lane = 2; else if (roll < -IN) r.lane = 0; }
+        else if (r.lane === 2) { if (roll < OUT) r.lane = roll < -IN ? 0 : 1; }
+        else if (r.lane === 0) { if (roll > -OUT) r.lane = roll > IN ? 2 : 1; }
+        if (r.lane !== was && started) { A.sfx('whoosh', { pitch: 1.8, vol: .25 }); }
         r.x += ((r.lane - 1) * LANE - r.x) * (1 - Math.exp(-dt * 14));
         r.inv = Math.max(0, r.inv - dt); r.stumble = Math.max(0, r.stumble - dt); r.slashT = Math.max(0, r.slashT - dt);
         if (started && !ending && !r.out && !r.finishT) {
