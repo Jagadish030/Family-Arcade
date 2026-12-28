@@ -107,7 +107,7 @@ function makeEnvironment(renderer, skyTop, horizon, ground) {
 }
 
 export class Stage3D {
-  constructor(root, { fov = 55, bg = INK.night, fogNear = 30, fogFar = 140, near = .1, far = 400, sky = true, exposure = 1, hdr = null, hdrBackground = false, hdrFog = 0xb9c8d8 } = {}) {
+  constructor(root, { fov = 55, bg = INK.night, fogNear = 30, fogFar = 140, near = .1, far = 400, sky = true, exposure = 1, hdr = null, hdrBackground = false, hdrFog = 0xb9c8d8, shadows = 0 } = {}) {
     this.root = root;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -135,6 +135,11 @@ export class Stage3D {
     this.envRT = makeEnvironment(this.renderer, top, horizon, ground); this.scene.environment = this.envRT.texture;
     this.hemi = new THREE.HemisphereLight(day ? 0xdfefff : 0xb8c4ff, 0x2a2620, day ? .9 : .7); this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(day ? 0xfff1dc : 0xdfe6ff, day ? 2.6 : 1.8); this.sun.position.set(6, 12, 5); this.scene.add(this.sun);
+    this.wantShadow = shadows; if (shadows) { // one soft sun shadow over a square of this half-size
+      this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; const sh = this.sun.shadow; this.sun.castShadow = true;
+      sh.mapSize.set(1024, 1024); Object.assign(sh.camera, { left: -shadows, right: shadows, top: shadows, bottom: -shadows, near: 1, far: 80 }); sh.bias = -.0012; sh.normalBias = .03; this.scene.add(this.sun.target);
+    }
+    this.rec = []; this.recT = 0; this.replaying = null; this.recOn = false;
     this.levels = [1, .82, .68, .55]; this.level = Number(sessionStorage.getItem('ka.q3d') || 0);
     this.ft = []; this.lastAdapt = 0; this.shakeAmt = 0; this.shakeT = 0; this.camBase = null;
     this.particles = new Particles3D(this.scene);
@@ -150,6 +155,7 @@ export class Stage3D {
   /** keeps the sky dome centred on whichever camera is drawing */
   followSky(cam) { if (this.sky) this.sky.position.copy(cam.position); }
   resize() {
+    if (this.wantShadow) this.sun.castShadow = this.level < 2;
     const w = this.root.clientWidth || innerWidth, h = this.root.clientHeight || innerHeight;
     const target = 1920 * this.levels[this.level];
     const pr = Math.min(target / w, 2);
@@ -166,7 +172,33 @@ export class Stage3D {
     else if (avg < 1 / 58 && this.level > 0 && t - this.lastAdapt > 9000) { this.level--; this.ft = []; this.lastAdapt = t; this.resize(); sessionStorage.setItem('ka.q3d', this.level); }
   }
   shake(a = .3, t = .25) { if (document.body.classList.contains('calm')) a *= .25; this.shakeAmt = Math.max(this.shakeAmt, a); this.shakeT = t; }
+  /* Instant replay: the last seconds are kept as object positions (not video), so a replay is drawn fresh, in slow
+     motion and from another camera. Games switch it on with st.recOn = true and call await st.replay({...}). */
+  record(dt) {
+    this.recT += dt; if (this.recT < 1 / 32) return; this.recT = 0;
+    const kids = this.scene.children.slice(), nodes = [], data = [];
+    const add = (o) => { if (o.userData.still) return; const p = o.position, q = o.quaternion, s = o.scale; nodes.push(o); data.push(p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z, o.visible ? 1 : 0); if (!o.userData.solid) for (const c of o.children) add(c); };
+    for (const k of kids) if (!k.isLight && k !== this.sky && k !== this.particles.points) add(k);
+    this.rec.push({ kids, nodes, data: Float32Array.from(data), cam: [this.camera.position.clone(), this.camera.quaternion.clone(), this.camera.fov] }); if (this.rec.length > 100) this.rec.shift();
+  }
+  replay({ seconds = 2.2, speed = .45, camera = null } = {}) {
+    const frames = this.rec.slice(-Math.round(seconds * 32)); if (frames.length < 12 || this.replaying) return Promise.resolve();
+    const now = { kids: this.scene.children.slice(), cam: [this.camera.position.clone(), this.camera.quaternion.clone(), this.camera.fov] };
+    const live = new Map(); for (const f of [...frames]) for (const o of f.nodes) if (!live.has(o)) live.set(o, [o.position.clone(), o.quaternion.clone(), o.scale.clone(), o.visible]);
+    return new Promise((res) => { this.replaying = { frames, t: 0, speed: speed * 32, camera, res, now, live }; });
+  }
+  endReplay() { const R = this.replaying; if (!R) return; this.replaying = null; this.scene.children = R.now.kids; for (const [o, [p, q, s, v]] of R.live) { o.position.copy(p); o.quaternion.copy(q); o.scale.copy(s); o.visible = v; } this.camera.position.copy(R.now.cam[0]); this.camera.quaternion.copy(R.now.cam[1]); this.camera.fov = R.now.cam[2]; this.camera.updateProjectionMatrix(); this.rec = []; R.res(); }
+  stepReplay(dt) {
+    const R = this.replaying; R.t += dt * R.speed; const i = Math.floor(R.t); if (i >= R.frames.length - 1) { this.endReplay(); return; }
+    const a = R.frames[i], b = R.frames[i + 1], f = R.t - i, bi = b.nodes === a.nodes ? null : new Map(b.nodes.map((o, k) => [o, k])); this.scene.children = a.kids; const q2 = new THREE.Quaternion();
+    a.nodes.forEach((o, k) => { const d = a.data, x = k * 11, j = b.nodes[k] === o ? k : bi.get(o), e = j == null ? d : b.data, y = j == null ? x : j * 11, m = (n) => d[x + n] + (e[y + n] - d[x + n]) * f;
+      o.position.set(m(0), m(1), m(2)); o.quaternion.set(d[x + 3], d[x + 4], d[x + 5], d[x + 6]); q2.set(e[y + 3], e[y + 4], e[y + 5], e[y + 6]); o.quaternion.slerp(q2, f); o.scale.set(m(7), m(8), m(9)); o.visible = d[x + 10] > .5; });
+    if (R.camera) R.camera(this.camera, R.t / R.frames.length, a); else { this.camera.position.copy(a.cam[0]); this.camera.quaternion.copy(a.cam[1]); }
+    this.followSky(this.camera); this.renderer.render(this.scene, this.camera);
+  }
   render(dt = 1 / 60) {
+    if (this.replaying) { this.stepReplay(dt); return; }
+    if (this.recOn) this.record(dt);
     this.particles.update(dt);
     const cam = this.camera;
     if (this.shakeT > 0) {
@@ -177,7 +209,8 @@ export class Stage3D {
     this.adapt(dt);
   }
   /** side-by-side views: cams = [camera, ...]; each gets an equal vertical strip */
-  renderSplit(dt, cams) {
+  renderSplit(dt, cams, spare) {
+    if (cams.length > 2) return this.renderGrid(dt, cams, spare);
     this.particles.update(dt);
     const r = this.renderer, w = this.root.clientWidth || innerWidth, h = this.root.clientHeight || innerHeight, n = cams.length, cw = w / n;
     r.setScissorTest(true);
@@ -185,12 +218,25 @@ export class Stage3D {
     r.setScissorTest(false); r.setViewport(0, 0, w, h);
     this.adapt(dt);
   }
+  /** 3 to 6 players: a grid, two or three across (an empty square shows spare's view) */
+  renderGrid(dt, cams, spare) {
+    this.particles.update(dt); const r = this.renderer, w = this.root.clientWidth || innerWidth, h = this.root.clientHeight || innerHeight, nx = cams.length > 4 ? 3 : 2, cw = w / nx, ch = h / 2;
+    r.setScissorTest(true); const all = cams.length % nx ? [...cams, spare || this.camera] : cams;
+    all.forEach((c, i) => { const x = (i % nx) * cw, y = i < nx ? ch : 0; if (c.aspect !== cw / ch) { c.aspect = cw / ch; c.updateProjectionMatrix(); } r.setViewport(x, y, cw, ch); r.setScissor(x, y, cw, ch); this.followSky(c); r.render(this.scene, c); });
+    r.setScissorTest(false); r.setViewport(0, 0, w, h); this.adapt(dt);
+  }
+  /** repaint the sky and fog: top, horizon, below */
+  setSky(top, hor, bot) { const c = (x) => new THREE.Color(x); if (this.sky) { const u = this.sky.material.uniforms; u.top.value.copy(c(top)).convertLinearToSRGB(); u.hor.value.copy(c(hor)).convertLinearToSRGB(); u.bot.value.copy(c(bot ?? hor)).convertLinearToSRGB(); } if (this.scene.fog) this.scene.fog.color.copy(c(hor)); this.scene.background = c(hor); }
+  /** the point on the plane z = zp that sits under a screen position (0..1, y down) */
+  at(sx, sy, zp = 0, out = new THREE.Vector3()) { this.camera.updateMatrixWorld(); out.set(sx * 2 - 1, 1 - sy * 2, .5).unproject(this.camera).sub(this.camera.position); const k = (zp - this.camera.position.z) / out.z; return out.multiplyScalar(k).add(this.camera.position); }
+  /** the same for the floor plane y = yp */
+  floorAt(sx, sy, yp = 0, out = new THREE.Vector3()) { this.camera.updateMatrixWorld(); out.set(sx * 2 - 1, 1 - sy * 2, .5).unproject(this.camera).sub(this.camera.position); const k = (yp - this.camera.position.y) / out.y; return out.multiplyScalar(k).add(this.camera.position); }
   /** world position -> [x,y] in 0..1 screen space (y down) */
   project(v) { const p = v.clone().project(this.camera); return [(p.x + 1) / 2, (1 - p.y) / 2, p.z]; }
   dispose() {
     this.disposed = true; if (this.scene.environment && this.scene.environment !== (this.envRT && this.envRT.texture)) this.scene.environment = null; if (this.scene.background && this.scene.background.isTexture) this.scene.background = null;
     removeEventListener('resize', this.resize);
-    const shared = new Set(matCache.values()); shared.add(outlineMat);
+    if (this.replaying) this.endReplay(); const shared = new Set(matCache.values());
     this.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (shared.has(m)) continue; if (m.map && m.map !== glowTex) m.map.dispose(); m.dispose(); } } });
     if (this.envRT) this.envRT.dispose();
     this.renderer.dispose(); this.renderer.forceContextLoss && this.renderer.forceContextLoss(); this.canvas.remove();

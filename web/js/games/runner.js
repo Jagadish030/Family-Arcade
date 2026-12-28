@@ -1,193 +1,123 @@
-/* Sky Sprint (3D runner). Everyone runs their own three-lane sky road, side by side, over the same course.
-   Twist the phone (roll) left or right to pick a lane, flick it up to jump, swing it to slash a guard.
-   Endless: one hit and you are out · 1 km Dash: clean running builds speed, fastest time wins ·
-   Gauntlet: guards everywhere, three hearts. */
-import { THREE, INK, inkMat, flatMat, glowSprite, outline, printLamp } from '../tv/stage3d.js';
-import { clamp, rand, seeded } from '../core/util.js';
+/* Sky Sprint: everyone runs the same course on their own three-lane road above the clouds.
+   Point left, middle or right to pick the lane. Flick up to jump, down to slide, SLASH (or push forward) for guards.
+   A jump or slide at the very last moment is Perfect. Power-ups: magnet, shield, double, rocket boots.
+   The world changes every 350 m. Endless (two hearts) · 1 km Dash (fastest time) · Gauntlet (guards, 3 hearts). */
+import { THREE, glowSprite, printLamp, textTexture } from '../tv/stage3d.js';
+import { V, mat, mesh, still, person, glowOf, plankTex, windowTex, weather } from '../tv/kit.js';
+import { clamp, rand, seeded, pick } from '../core/util.js';
 
-const LANE = 2.3, ROW = 4, PITCH = 8.4, VIEW = 190;
+const LANE = 2.1, ROW = 4, VIEW = 170;
+const POW = { magnet: ['MAGNET', 0xff5a7a, 8], shield: ['SHIELD', 0x4cc9ff, 99], twice: ['2X', 0xf6c453, 10], boots: ['BOOTS', 0x3ddc97, 5] };
+const WORLDS = [{ name: 'Sunset city', sky: 0x6a4a78, fog: 0xd98a6a, tower: 0x54405f, win: 0xffd08a, road: 0xd9c7ae }, { name: 'Neon night', sky: 0x0d1536, fog: 0x1c2a5c, tower: 0x16204a, win: 0x5ad1ff, road: 0x6c7896 }, { name: 'Snow morning', sky: 0x9cc4e4, fog: 0xdcebf5, tower: 0x8ea6ba, win: 0xffffff, road: 0xeaf1f6, snow: 1 }, { name: 'Green valley', sky: 0x5fa9d8, fog: 0xbfe0d4, tower: 0x4c7a58, win: 0xe9f5c8, road: 0xc9b48c }];
 
 export default async function create(ctx) {
-  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode, n = ps.length;
-  const st = ctx.stage3d({ fov: n > 2 ? 58 : 62, bg: 0x2b3f86, fogNear: 60, fogFar: VIEW + 10, hdr: 'night' });
-  const { scene, camera } = st;
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode, n = ps.length, PITCH = LANE * 3 + 1.5;
+  const st = ctx.stage3d({ fov: n > 2 ? 56 : 60, bg: WORLDS[0].sky, fogNear: 45, fogFar: VIEW, hdr: 'day', shadows: 9 + n * 3 }), { scene, camera } = st; st.recOn = false;
+  st.sun.position.set(-8, 16, 8); const snow = weather(st, 'snow', 420, 46); snow.visible = false; const dash = mode === 'dash', gaunt = mode === 'gauntlet';
 
-  /* ---------- sky dressing ---------- */
-  const sun = new THREE.Mesh(new THREE.CircleGeometry(30, 48), flatMat(0xffd9a0, { fog: false })); sun.position.set(-95, 40, -260); scene.add(sun);
-  const sunRim = printLamp(0xff9a5a, 70); sunRim.material.fog = false; sunRim.material.opacity = .8; sunRim.position.set(-95, 40, -259); scene.add(sunRim);
-  const clouds = []; for (let i = 0; i < 0; i++) { const c = new THREE.Mesh(new THREE.SphereGeometry(rand(4, 9), 8, 6), inkMat(i % 3 ? 0xf4e9d4 : 0xe4a0c8)); c.scale.y = .45; c.position.set(rand(-80, 80), rand(-14, -6), -rand(0, VIEW)); scene.add(c); clouds.push(c); }
-  const lanterns = []; for (let i = 0; i < 14; i++) { const l = printLamp(i % 2 ? 0xffc46b : 0x8fb4ff, 1.8); l.position.set((i % 2 ? 1 : -1) * (n * PITCH / 2 + rand(4, 14)), rand(3, 9), -rand(0, VIEW)); scene.add(l); lanterns.push(l); }
+  /* ---------- world: towers with lit windows, clouds below ---------- */
+  const winTex = windowTex(.45, [2, 5]), towerMat = new THREE.MeshStandardMaterial({ color: WORLDS[0].tower, roughness: .6, metalness: .2, emissive: WORLDS[0].win, emissiveMap: winTex, emissiveIntensity: .35 }), towers = [];
+  for (let i = 0; i < 54; i++) { const h = rand(16, 60), s = i % 2 ? 1 : -1, m = still(mesh(new THREE.BoxGeometry(rand(6, 13), h, rand(6, 13)), towerMat, s * (n * PITCH / 2 + rand(20, 74)), h / 2 - 34, -rand(0, VIEW + 20), scene, false)); towers.push(m); }
+  const clouds = Array.from({ length: 26 }, () => { const c = still(glowSprite(0xffffff, 1, .5)); c.material.blending = THREE.NormalBlending; c.scale.set(rand(24, 50), rand(8, 15), 1); c.position.set(rand(-70, 70), rand(-22, -13), -rand(0, VIEW)); scene.add(c); return c; });
+  let world = 0; const cSky = new THREE.Color(WORLDS[0].fog), cT = new THREE.Color(WORLDS[0].tower), cW = new THREE.Color(WORLDS[0].win), cR = new THREE.Color(WORLDS[0].road);
 
-  /* ---------- course (identical for every strip) ---------- */
-  const rnd = seeded(Date.now() % 100000);
-  const obs = []; let genTo = 36, oid = 0;
-  function genChunk() {
-    const base = genTo, rows = 6; genTo += rows * ROW;
-    const guardP = mode === 'gauntlet' ? .55 : .14, k = Math.min(1, base / 900);
-    const roll = rnd();
-    const lanes = [0, 1, 2].sort(() => rnd() - .5);
-    if (roll < guardP) obs.push({ id: oid++, t: 'guard', lane: lanes[0], d: base + ROW * 2 });
-    else if (roll < guardP + .22) { const two = rnd() < .35 + k * .3 * D; obs.push({ id: oid++, t: 'wall', lane: lanes[0], d: base + ROW * 2 }); if (two) obs.push({ id: oid++, t: 'wall', lane: lanes[1], d: base + ROW * 2 }); }
-    else if (roll < guardP + .42) { if (rnd() < .5) for (const l of [0, 1, 2]) obs.push({ id: oid++, t: 'hurdle', lane: l, d: base + ROW * 2 }); else obs.push({ id: oid++, t: 'hurdle', lane: lanes[0], d: base + ROW * 2 }); }
-    else if (roll < guardP + .6) { const row = Math.floor((base + ROW * 2) / ROW); obs.push({ id: oid++, t: 'gap', lane: lanes[0], d: row * ROW, row }); if (rnd() < .3 * D) obs.push({ id: oid++, t: 'gap', lane: lanes[1], d: row * ROW, row }); }
-    if (D > 1 && rnd() < .3) obs.push({ id: oid++, t: 'wall', lane: lanes[2], d: base + ROW * 5 });
-    const free = lanes[2]; for (let i = 0; i < 5; i++) obs.push({ id: oid++, t: 'coin', lane: free, d: base + ROW * 3.2 + i * 2.2, y: 1 });
+  /* ---------- course, the same for everyone ---------- */
+  const rnd = seeded(Date.now() % 99991 + 7), obs = []; let genTo = 44, oid = 0;
+  const put = (t, lane, d, o) => obs.push({ id: oid++, t, lane, d, ...o });
+  function chunk() {
+    const base = genTo, d = base + ROW * 2, k = Math.min(1, base / 900), r = rnd(), L = [0, 1, 2].sort(() => rnd() - .5), g = gaunt ? .45 : .13; genTo += ROW * (6.4 - k * 1.1);
+    if (r < g) { put('guard', L[0], d); if (gaunt && k > .4 && rnd() < .5) put('guard', L[1], d); } else if (r < g + .17) { put('wall', L[0], d); if (rnd() < .35 + k * .4 * D) put('wall', L[1], d); }
+    else if (r < g + .33) { if (rnd() < .5) for (const l of L) put('hurdle', l, d); else put('hurdle', L[0], d); } else if (r < g + .49) { if (rnd() < .6) for (const l of L) put('beam', l, d); else put('beam', L[0], d); }
+    else if (r < g + .62) { const row = Math.floor(d / ROW); put('gap', L[0], row * ROW); if (rnd() < .4 * D) put('gap', L[1], row * ROW); } else if (r < g + .72) put('pow', L[1], d, { k: pick(Object.keys(POW)) });
+    if (k > .5 && rnd() < .25 * D) put('wall', L[0], base + ROW * 4.6); for (let i = 0; i < 5; i++) put('coin', L[2], base + ROW * 3.1 + i * 2, { y: 1.1 });
   }
-  const gapAt = (lane, d) => obs.some((o) => o.t === 'gap' && o.lane === lane && d >= o.d && d < o.d + ROW);
+  const gapAt = (l, d) => obs.some((o) => o.t === 'gap' && o.lane === l && d >= o.d && d < o.d + ROW);
 
-  /* ---------- strips ---------- */
-  const tileGeo = new THREE.BoxGeometry(LANE - .12, .6, ROW - .14);
-  const ROWS = Math.ceil(VIEW / ROW) + 6;
+  /* ---------- runners ---------- */
+  const ROWS = Math.ceil((VIEW + 24) / ROW), tile = new THREE.BoxGeometry(LANE - .06, .5, ROW - .05), roadMat = new THREE.MeshStandardMaterial({ map: plankTex(['#fff', '#eee', '#f6f6f6', '#e4e4e4'], [1, 1], 4), color: WORLDS[0].road, roughness: .7 });
   const R = ps.map((p, i) => {
-    const x0 = (i - (n - 1) / 2) * PITCH;
-    const tiles = new THREE.InstancedMesh(tileGeo, inkMat(0xffffff, { noCache: true }), ROWS * 3); tiles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    const c1 = new THREE.Color(0xf4e9d4), c2 = new THREE.Color(0xe9dcc1), c3 = new THREE.Color(p.color.hex);
-    for (let k = 0; k < ROWS * 3; k++) tiles.setColorAt(k, (k % 3 === 1) ? c2 : c1);
-    scene.add(tiles);
-    const rails = []; for (const s of [-1, 1]) { const rl = new THREE.Mesh(new THREE.BoxGeometry(.18, .22, VIEW + 40), inkMat(p.color.hex, { emissive: p.color.hex, emissiveIntensity: .9 })); rl.position.set(x0 + s * (LANE * 1.5 + .2), .1, 0); scene.add(rl); rails.push(rl); }
-    // runner figure
-    const g = new THREE.Group(); scene.add(g);
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(.34, .6, 4, 10), inkMat(p.color.hex)); body.position.y = .95; g.add(body); outline(body, 1.1);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(.3, 14, 10), inkMat(0xe9c39a)); head.position.y = 1.72; g.add(head); outline(head, 1.1);
-    const scarf = new THREE.Mesh(new THREE.BoxGeometry(.12, .12, .9), inkMat(INK.gold)); scarf.position.set(0, 1.45, .5); g.add(scarf);
-    const legs = [-1, 1].map((s) => { const l = new THREE.Mesh(new THREE.CapsuleGeometry(.11, .45, 3, 6), inkMat(INK.ink)); l.position.set(s * .16, .36, 0); g.add(l); return l; });
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, 1.3), flatMat(0xffffff)); blade.position.set(.5, 1.1, -.4); blade.visible = false; g.add(blade);
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(.45, 16), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: .25 })); shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
-    return { p, i, x0, tiles, rails, g, legs, blade, scarf, shadow, lane: 1, x: 0, y: .3, vy: 0, d: 0, v: 0, clean: 0, stumble: 0, hearts: mode === 'gauntlet' ? 3 : mode === 'dash' ? 99 : 1, out: false, falling: 0, inv: 0, coins: 0, guards: 0, hits: 0, seen: new Set(), killed: new Set(), meshes: new Map(), slashT: 0, finishT: 0, score: 0 };
-  });
-  const guardGeo = { body: new THREE.BoxGeometry(1.1, 1.4, .8), head: new THREE.BoxGeometry(.8, .6, .7) };
-  function makeObs(o, r) {
-    let m;
-    if (o.t === 'wall') { m = new THREE.Mesh(new THREE.BoxGeometry(LANE - .2, 2.4, .8), inkMat(INK.red)); m.position.y = 1.5; outline(m, 1.04); }
-    else if (o.t === 'hurdle') { m = new THREE.Group(); const bar = new THREE.Mesh(new THREE.BoxGeometry(LANE - .2, .32, .3), inkMat(INK.gold)); bar.position.y = .75; m.add(bar); outline(bar, 1.08); for (const s of [-1, 1]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(.14, .75, .14), inkMat(INK.ink)); leg.position.set(s * (LANE / 2 - .25), .38, 0); m.add(leg); } }
-    else if (o.t === 'guard') { m = new THREE.Group(); const b = new THREE.Mesh(guardGeo.body, inkMat(0x555a7a)); b.position.y = 1.05; m.add(b); outline(b, 1.06); const hd = new THREE.Mesh(guardGeo.head, inkMat(0x555a7a)); hd.position.y = 2.05; m.add(hd); outline(hd, 1.06); const eye = new THREE.Mesh(new THREE.BoxGeometry(.5, .14, .05), flatMat(0xff3355)); eye.position.set(0, 2.1, .37); m.add(eye); const stick = new THREE.Mesh(new THREE.BoxGeometry(.12, 1.6, .12), inkMat(INK.gold)); stick.position.set(.7, 1.3, .2); stick.rotation.z = -.5; m.add(stick); m.rotation.y = Math.PI; }
-    else if (o.t === 'coin') { m = new THREE.Mesh(new THREE.CylinderGeometry(.38, .38, .1, 16), inkMat(INK.gold)); m.rotation.x = Math.PI / 2; m.position.y = o.y; outline(m, 1.12); }
-    else return null;
-    m.position.x = r.x0 + (o.lane - 1) * LANE; m.position.z = -o.d; scene.add(m); return m;
+    const x0 = (i - (n - 1) / 2) * PITCH, tiles = still(new THREE.InstancedMesh(tile, roadMat, ROWS * 3)); tiles.frustumCulled = false; tiles.receiveShadow = true; scene.add(tiles);
+    const rails = [-1, 1].map((s) => still(mesh(new THREE.BoxGeometry(.12, .3, VIEW + 40), new THREE.MeshStandardMaterial({ color: p.color.hex, emissive: p.color.hex, emissiveIntensity: .8 }), x0 + s * (LANE * 1.5 + .1), .3, 0, scene, false)));
+    const a = person(p); scene.add(a.g); a.g.scale.setScalar(1.12); const sword = mesh(new THREE.CapsuleGeometry(.025, 1, 4, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, -.55, 0, a.R.arm.ha, false); sword.visible = false; const aura = glowSprite(0x4cc9ff, 3.4, .45); aura.position.y = 1; aura.visible = false; a.g.add(aura);
+    return { p, i, x0, tiles, rails, a, sword, aura, lane: 1, x: 0, y: 0, vy: 0, d: 0, v: 0, ph: 0, clean: 0, stumble: 0, slide: 0, hearts: gaunt ? 3 : dash ? 99 : 2, inv: 0, fall: 0, slash: 0, coins: 0, guards: 0, perfect: 0, bonus: 0, hits: 0, seen: new Set(), down: new Set(), ms: new Map(), pow: {}, score: 0 };
+  }); for (const r of R) if (!dash) r.hearts += r.p.help || 0;
+  const M = { wall: mat(0xb23a2c, .55, .1), stripe: mat(0xf4f0e6, .6), bar: mat(0xf2b33d, .35, .5), post: mat(0x2a2f3a, .4, .7), coin: new THREE.MeshStandardMaterial({ color: 0xffc94a, metalness: 1, roughness: .22, emissive: 0x6b4400, emissiveIntensity: .5 }), beam: mat(0x3a6fc4, .35, .6) }, coinG = new THREE.CylinderGeometry(.34, .34, .08, 20); coinG.rotateX(Math.PI / 2);
+  function make(o, r) {
+    const g = new THREE.Group();
+    if (o.t === 'wall') { mesh(new THREE.BoxGeometry(LANE - .25, 2.3, .7), M.wall, 0, 1.15, 0, g); for (const y of [.5, 1.2, 1.9]) mesh(new THREE.BoxGeometry(LANE - .23, .2, .72), M.stripe, 0, y, 0, g); }
+    else if (o.t === 'hurdle') { mesh(new THREE.BoxGeometry(LANE - .2, .22, .16), M.bar, 0, .78, 0, g); mesh(new THREE.BoxGeometry(LANE - .2, .1, .1), M.bar, 0, .42, 0, g); for (const s of [-1, 1]) mesh(new THREE.BoxGeometry(.1, .85, .5), M.post, s * (LANE / 2 - .2), .42, 0, g); }
+    else if (o.t === 'beam') { mesh(new THREE.BoxGeometry(LANE - .1, .95, .5), M.beam, 0, 1.75, 0, g); mesh(new THREE.BoxGeometry(LANE - .08, .1, .52), new THREE.MeshBasicMaterial({ color: 0x9fe0ff }), 0, 1.24, 0, g, false); for (const s of [-1, 1]) mesh(new THREE.BoxGeometry(.12, 2.6, .12), M.post, s * (LANE / 2 - .06), 1.3, 0, g); }
+    else if (o.t === 'guard') { const a = person(null, { hex: 0x7b8496, robot: true }); a.g.rotation.y = Math.PI; a.g.scale.setScalar(1.25); a.box(rand(0, 9), { guard: .6 }); g.add(a.g); g.userData.man = a; const e = glowSprite(0xff3b4c, 1, .8); e.position.set(0, 2.05, .25); g.add(e); }
+    else if (o.t === 'coin') mesh(coinG, M.coin, 0, o.y, 0, g); else if (o.t === 'pow') { const P = POW[o.k]; mesh(new THREE.OctahedronGeometry(.42), new THREE.MeshStandardMaterial({ color: P[1], emissive: P[1], emissiveIntensity: .8, roughness: .2, metalness: .5 }), 0, 1.15, 0, g); const tx = textTexture(P[0], { size: 64, color: '#ffffff' }), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true })); s.scale.set(tx.userData.w / 90, tx.userData.h / 90, 1); s.position.y = 2.1; g.add(s, glowSprite(P[1], 2.4, .5)); }
+    g.position.set(r.x0 + (o.lane - 1) * LANE, .25, -o.d); scene.add(g); return g;
   }
 
-  ctx.hud.players(ps, { digits: 5 });
-  ctx.layout(null, { kind: 'buttons', hint: 'Point at the TV. Twist your wrist to change lanes, flick up to jump, swing to slash.', buttons: [], big: 'Twist · flick up · swing', touch: { mode: 'lanes', label: 'Swipe ← → ↑ · tap', hint: 'Swipe left or right to change lanes · swipe up to jump · tap to slash' } });
-  let started = false, over = false, ending = false, T = 0, camD = 0;
-
-  (async () => {
-    ctx.hud.banner({ endless: 'Endless', dash: '1 km Dash', gauntlet: 'Gauntlet' }[mode], { sub: 'Twist left and right to try your lanes', ms: 2600 });
-    A.music.play('action'); await ctx.wait(2.8); await ctx.hud.countdown(3); started = true;
-  })();
-
+  ctx.hud.players(ps, { digits: dash ? 4 : 5 });
+  ctx.layout(null, { kind: 'buttons', hint: 'Point left, middle or right', buttons: [{ id: 'slash', label: 'SLASH', sub: 'guards', round: true }], touch: { mode: 'lanes', label: 'Swipe to move · tap to slash', hint: 'Swipe left or right for lanes, up to jump, down to slide, tap to slash' } });
+  let live = false, over = false, ending = false, T = 0, camD = 0;
+  (async () => { ctx.hud.banner({ endless: 'Endless', dash: '1 km Dash', gauntlet: 'Gauntlet' }[mode], { sub: 'Point left, middle and right: try your lanes now', ms: 2600 }); await ctx.wait(3); await ctx.hud.countdown(3); live = true; A.music.play('action'); })();
+  const at = (r, h = 1.6) => { const [x, y] = st.project(V(r.x0 + r.x, h + r.y, -r.d)); return [x, y]; };
   function hit(r, why) {
-    if (r.inv > 0 || r.out) return;
-    r.hits++; r.clean = 0; A.sfx('hit'); ctx.buzz(r.p, [100, 40, 100]); st.shake(.2);
-    st.particles.burst(r.g.position.clone().add(new THREE.Vector3(0, 1, 0)), { n: 26, colors: [r.p.color.hex, 0xffffff], speed: 5 });
-    if (mode === 'dash') { r.stumble = .9; r.inv = 1; ctx.hud.status(r.p, why, 'bad'); return; }
-    r.hearts--; r.inv = 1.4;
-    if (r.hearts <= 0) { r.out = true; ctx.hud.status(r.p, 'Out', 'bad'); ctx.hud.out(r.p); ctx.say(`${r.p.name} is out`); }
-    else ctx.hud.status(r.p, r.hearts === 1 ? 'last heart' : `${r.hearts} hearts`, 'bad');
+    if (r.inv > 0 || r.out) return; if (r.pow.shield) { r.pow.shield = 0; r.inv = 1; A.sfx('parry'); ctx.tell(r.p, 'Shield saved you', 'good'); ctx.pop(...at(r), 'SHIELD', { color: '#9fe0ff' }); return; }
+    r.hits++; r.clean = 0; A.sfx('hit'); ctx.buzz(r.p, 'bad'); st.shake(.15); st.particles.burst(V(r.x0 + r.x, 1.2, -r.d), { n: 26, colors: [r.p.color.hex, 0xffffff], speed: 5 }); ctx.tell(r.p, why, 'bad');
+    if (dash) { r.stumble = .9; r.inv = 1; return; } r.hearts--; r.inv = 1.6; if (r.hearts <= 0) { r.out = true; ctx.hud.status(r.p, 'Out', 'bad'); ctx.hud.out(r.p); } else ctx.hud.status(r.p, `${r.hearts} ${r.hearts > 1 ? 'hearts' : 'heart left'}`, 'bad');
   }
+  function perfect(r) { r.perfect++; r.bonus += 50; ctx.perfect(r.p, 'Perfect +50', ...at(r, 2.4)); }
   function end() {
     if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null);
-    const ranking = R.map((r) => {
-      if (mode === 'dash') { const t = r.finishT || 999; return { p: r.p, score: r.finishT ? Math.round(100000 - t * 100) : Math.round(r.d), display: r.finishT ? `${t.toFixed(1)}s` : `${Math.round(r.d)}m`, line: r.finishT ? `1 km in ${t.toFixed(1)} s · ${r.hits} stumbles` : `${Math.round(r.d)} m`, best: r.finishT && ctx.best(r.p, Math.round(t * 10), true) }; }
-      return { p: r.p, score: Math.round(r.score), line: `${Math.round(r.d)} m · ${r.coins} coins${mode === 'gauntlet' ? ` · ${r.guards} guards` : ''}`, best: ctx.best(r.p, Math.round(r.score)) };
-    }).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
+    ctx.finish({ ranking: R.map((r) => (dash ? { p: r.p, score: r.fin ? Math.round(100000 - r.fin * 100) : Math.round(r.d), display: r.fin ? `${r.fin.toFixed(1)}s` : `${Math.round(r.d)}m`, line: `${r.hits} stumbles · ${r.perfect} perfect`, best: r.fin && ctx.best(r.p, Math.round(r.fin * 10), true) } : { p: r.p, score: Math.round(r.score), line: `${Math.round(r.d)} m · ${r.coins} coins · ${r.perfect} perfect${gaunt ? ` · ${r.guards} guards` : ''}`, best: ctx.best(r.p, Math.round(r.score)) })).sort((a, b) => b.score - a.score) });
   }
-
+  const mx = new THREE.Matrix4(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
   return {
     update(dt) {
-      if (started && !over) T += dt;
-      while (genTo < camD + VIEW + 40) genChunk();
-      const baseV = (15 + Math.min(19, T * (mode === 'gauntlet' ? .16 : .3))) * (.85 + .15 * D);
+      if (live && !over) T += dt; while (genTo < camD + VIEW + 40) chunk(); const base = (14 + Math.min(17, T * (gaunt ? .16 : .24))) * (.85 + .15 * D); ctx.heat(.3 + T / 80);
       for (const r of R) {
-        const p = r.p;
-        // lane from wrist roll, with hysteresis
-        const roll = p.m.roll;
-        // a deliberate twist (about 29 deg) moves you a lane; you must come most of the way back before it counts again
-        const IN = .5, OUT = .22;
-        const was = r.lane;
-        if (r.lane === 1) { if (roll > IN) r.lane = 2; else if (roll < -IN) r.lane = 0; }
-        else if (r.lane === 2) { if (roll < OUT) r.lane = roll < -IN ? 0 : 1; }
-        else if (r.lane === 0) { if (roll > -OUT) r.lane = roll > IN ? 2 : 1; }
-        if (r.lane !== was && started) { A.sfx('whoosh', { pitch: 1.8, vol: .25 }); }
-        r.x += ((r.lane - 1) * LANE - r.x) * (1 - Math.exp(-dt * 14));
-        r.inv = Math.max(0, r.inv - dt); r.stumble = Math.max(0, r.stumble - dt); r.slashT = Math.max(0, r.slashT - dt);
-        if (started && !ending && !r.out && !r.finishT) {
-          if (mode === 'dash') { r.clean += dt; r.v = r.stumble > 0 ? 8 : (17 + Math.min(17, r.clean * 1.1)) * (.85 + .15 * D); }
-          else r.v = baseV;
-          r.d += r.v * dt;
-          // jump / fall
-          r.vy -= 26 * dt; r.y += r.vy * dt;
-          const overGap = gapAt(clamp(Math.round(r.x / LANE) + 1, 0, 2), r.d);
-          if (r.y <= .3 && !overGap && r.falling <= 0) { r.y = .3; r.vy = 0; }
-          if (overGap && r.y <= .3 && r.falling <= 0) { r.falling = .8; A.sfx('whoosh', { pitch: .5 }); }
-          if (r.falling > 0) { r.falling -= dt; if (r.falling <= 0) { hit(r, 'Fell'); r.y = 2.5; r.vy = 0; r.inv = Math.max(r.inv, 1.4); const lane = [0, 1, 2].find((l) => !gapAt(l, r.d)); r.lane = lane == null ? 1 : lane; r.x = (r.lane - 1) * LANE; } }
-          // obstacles
+        const p = r.p, px = p.m.px, was = r.lane, IN = .3, OUT = .16;                                   // point = lane, with a dead band so it never flickers
+        r.lane = r.lane === 1 ? (px > IN ? 2 : px < -IN ? 0 : 1) : r.lane === 2 ? (px < OUT ? (px < -IN ? 0 : 1) : 2) : px > -OUT ? (px > IN ? 2 : 1) : 0; if (r.lane !== was && live) A.sfx('whoosh', { pitch: 1.9, vol: .18 });
+        r.x += ((r.lane - 1) * LANE - r.x) * (1 - Math.exp(-dt * 16)); for (const k of ['inv', 'stumble', 'slash', 'slide']) r[k] = Math.max(0, r[k] - dt); for (const k in r.pow) if (r.pow[k] > 0 && k !== 'shield') r.pow[k] = Math.max(0, r.pow[k] - dt);
+        const run = live && !ending && !r.out && !r.fin;
+        if (run) {
+          if (dash) { r.clean += dt; r.v = r.stumble > 0 ? 8 : (16 + Math.min(16, r.clean * 1.15)) * (.85 + .15 * D); } else r.v = base; r.d += r.v * dt; r.vy -= 27 * dt; r.y += r.vy * dt; const li = clamp(Math.round(r.x / LANE) + 1, 0, 2), hole = gapAt(li, r.d);
+          if (r.y <= 0 && !hole && r.fall <= 0) { if (r.vy < -6) A.sfx('bounce', { vol: .3 }); r.y = 0; r.vy = 0; } if (hole && r.y <= 0 && r.fall <= 0) { if (r.inv > 0 || r.pow.boots) { r.vy = 8; r.y = .05; } else r.fall = .7; }
+          if (r.fall > 0) { r.fall -= dt; if (r.fall <= 0) { hit(r, 'You fell! Jump the gaps'); r.y = 2; r.vy = 0; r.fall = 0; r.d += 4; } }
           for (const o of obs) {
-            if (o.d > r.d + 1 || r.seen.has(o.id)) continue;
-            if (o.d < r.d - 1.2) { r.seen.add(o.id); continue; }
-            if (o.t === 'gap') continue;
-            const laneHit = Math.abs((o.lane - 1) * LANE - r.x) < LANE * .55;
-            if (!laneHit) continue;
-            if (o.t === 'coin') { if (r.y < 2.3) { r.seen.add(o.id); r.coins++; A.sfx('coin', { vol: .35, pitch: 1 + (r.coins % 5) * .06 }); const m = r.meshes.get(o.id); if (m) m.visible = false; } continue; }
-            if (o.t === 'hurdle' && r.y > 1.05) continue;
-            if (o.t === 'guard' && r.killed.has(o.id)) continue;
-            r.seen.add(o.id); hit(r, o.t === 'wall' ? 'Bonk!' : o.t === 'hurdle' ? 'Tripped' : 'Caught');
+            if (o.t === 'gap' || o.d > r.d + .9 || r.seen.has(o.id)) continue; if (o.d < r.d - 1) { r.seen.add(o.id); continue; } const same = Math.abs((o.lane - 1) * LANE - r.x) < LANE * .55, m = r.ms.get(o.id);
+            if (o.t === 'coin') { if ((same && r.y < 2) || r.pow.magnet) { r.seen.add(o.id); r.coins++; A.sfx('coin', { vol: .28, pitch: 1 + (r.coins % 6) * .07 }); if (m) m.visible = false; } continue; } if (!same) continue;
+            if (o.t === 'pow') { r.seen.add(o.id); r.pow[o.k] = POW[o.k][2]; if (m) m.visible = false; A.sfx('power'); ctx.buzz(p, 'big'); ctx.tell(p, { magnet: 'Magnet: all coins', shield: 'Shield: one free hit', twice: 'Double points', boots: 'Boots: super jumps' }[o.k], 'good', 2000); ctx.pop(...at(r), POW[o.k][0]); continue; }
+            if (o.t === 'hurdle' && r.y > .75) continue; if (o.t === 'beam' && r.slide > 0) continue; if (o.t === 'guard' && r.down.has(o.id)) continue; r.seen.add(o.id); hit(r, { wall: 'Change lane!', hurdle: 'Jump! Flick up', beam: 'Slide! Flick down', guard: 'Slash the guards' }[o.t]);
           }
-          if (mode === 'dash' && r.d >= 1000) { r.finishT = T; ctx.hud.status(p, `${T.toFixed(1)} s`, 'good'); A.sfx('win'); ctx.say(`${p.name} finishes`); }
-          r.score = r.d / 2 + r.coins * 10 + r.guards * 50;
-          ctx.hud.score(p, mode === 'dash' ? Math.min(1000, r.d) : r.score);
+          // what is coming in this lane, told on the phone in time to act
+          const nx = obs.find((o) => ['wall', 'hurdle', 'beam', 'guard', 'gap'].includes(o.t) && o.lane === r.lane && o.d > r.d && o.d - r.d < r.v * .95 && !r.down.has(o.id)); if (nx && r.told !== nx.id) { r.told = nx.id; ctx.tell(p, { wall: 'Change lane', hurdle: 'JUMP', gap: 'JUMP', beam: 'SLIDE', guard: 'SLASH' }[nx.t], 'now', 800); }
+          if (dash && r.d >= 1000) { r.fin = T; ctx.hud.status(p, `${T.toFixed(1)} s`, 'good'); A.sfx('cheer'); ctx.tell(p, `Finished: ${T.toFixed(1)} s`, 'good', 5000); }
+          r.bonus += (r.pow.twice ? r.v * dt / 2 : 0); r.score = r.d / 2 + r.coins * 10 + r.guards * 50 + r.bonus; ctx.hud.score(p, dash ? Math.min(1000, r.d) : r.score);
         }
-        // pose
-        const run = r.y <= .31 && !r.out ? Math.sin(T * r.v * .9) : 0;
-        r.legs[0].rotation.x = run * .9; r.legs[1].rotation.x = -run * .9;
-        r.g.position.set(r.x0 + r.x, r.y - .3 + Math.abs(run) * .08 - (r.falling > 0 ? (.8 - r.falling) * 6 : 0), -r.d);
-        r.g.rotation.z = (((r.lane - 1) * LANE) - r.x) * -.12;
-        r.g.visible = !(r.inv > 0 && Math.floor(T * 12) % 2) || r.out;
-        if (r.out) r.g.rotation.x = Math.min(1.4, r.g.rotation.x + dt * 3);
-        r.blade.visible = r.slashT > 0; r.blade.rotation.y = r.slashT * 8;
-        r.scarf.rotation.x = Math.sin(T * 10) * .2;
-        r.shadow.position.set(r.x0 + r.x, .32, -r.d); r.shadow.visible = !gapAt(r.lane, r.d);
+        /* the body */ const a = r.a; r.ph += dt * (run ? 5 + r.v * .42 : 0); const k = 1 - Math.exp(-dt * 16);
+        if (r.out) { a.slide(k); a.g.rotation.x = Math.min(1.1, a.g.rotation.x + dt * 3); } else if (r.fin) a.cheer(T); else if (!live) a.stand(ctx.time + r.i); else if (r.slide > 0) a.slide(k); else if (r.y > .1) a.jump(k); else a.run(r.ph, 1, .2 + r.v * .004);
+        if (r.slash > 0) { a.R.arm.sh.rotation.x = 2.6 - (1 - r.slash / .3) * 3; a.R.arm.el.rotation.x = .3; } r.sword.visible = r.slash > 0; r.aura.visible = r.pow.shield > 0; a.g.position.set(r.x0 + r.x, .25 + r.y - (r.fall > 0 ? (.7 - r.fall) * 9 : 0), -r.d); a.g.rotation.z = ((r.lane - 1) * LANE - r.x) * -.14; a.g.visible = r.out || !(r.inv > 0 && Math.floor(ctx.time * 14) % 2);
       }
-      if (started && !over) {
-        const live = R.filter((r) => !r.out && !r.finishT);
-        if (mode === 'dash') ctx.hud.timer(T, { label: 'seconds' });
-        if (live.length === 0 && !ending) { ending = true; setTimeout(end, 1500); }
-      }
-      // camera follows the leader that is still running (or the leader)
-      const lead = Math.max(...R.filter((r) => !r.out).map((r) => r.d), 0) || Math.max(...R.map((r) => r.d));
-      camD += (lead - camD) * (1 - Math.exp(-dt * 6));
-      const back = 7.5 + (n - 1) * 2.4, up = 4.2 + (n - 1) * 1.5;
-      camera.position.set(0, up, -camD + back); camera.lookAt(0, .5, -camD - 14 - n * 2);
-      // tiles, rails, obstacle meshes per strip
-      const row0 = Math.floor((camD - back - 8) / ROW), mtx = new THREE.Matrix4();
+      if (live && !over) { if (dash) ctx.hud.timer(T, { label: 'seconds' }); if (R.every((r) => r.out || r.fin) && !ending) { ending = true; setTimeout(end, 1600); } }
+      const run = R.filter((r) => !r.out), lead = Math.max(...(run.length ? run : R).map((r) => r.d)); camD += (lead - camD) * (1 - Math.exp(-dt * 7)); const back = 5.6 + (n - 1) * 2.1, up = 3.7 + (n - 1) * 1.15;
+      camera.position.set(n === 1 ? R[0].x * .35 : 0, up, -camD + back); camera.lookAt(n === 1 ? R[0].x * .2 : 0, 1, -camD - 9 - n * 1.6); st.sun.position.set(-8, 16, -camD + 6); st.sun.target.position.set(0, 0, -camD - 4);
+      /* world colours drift from one place to the next */ const w = Math.floor(camD / 350) % WORLDS.length; if (w !== world) { world = w; ctx.hud.banner(WORLDS[w].name, { ms: 1300 }); snow.visible = !!WORLDS[w].snow; A.sfx('spell', { vol: .5 }); } const W = WORLDS[world], f = 1 - Math.exp(-dt * .9); cSky.lerp(new THREE.Color(W.fog), f); cT.lerp(new THREE.Color(W.tower), f); cW.lerp(new THREE.Color(W.win), f); cR.lerp(new THREE.Color(W.road), f);
+      if (scene.fog) scene.fog.color.copy(cSky); if (st.sky) { const u = st.sky.material.uniforms; u.hor.value.copy(cSky).convertLinearToSRGB(); u.top.value.lerp(new THREE.Color(W.sky).convertLinearToSRGB(), f); u.bot.value.copy(u.hor.value); } towerMat.color.copy(cT); towerMat.emissive.copy(cW); towerMat.emissiveIntensity = [.75, 1.3, .3, .35][world]; roadMat.color.copy(cR); if (snow.visible) snow.tick(dt);
+      const row0 = Math.floor((camD - back - 6) / ROW);
       for (const r of R) {
-        for (let k = 0; k < ROWS; k++) { const row = row0 + k; for (let l = 0; l < 3; l++) { const idx = ((row % ROWS) + ROWS) % ROWS * 3 + l; const hole = gapAt(l, row * ROW + .1); mtx.makeScale(hole ? 0 : 1, hole ? 0 : 1, hole ? 0 : 1); mtx.setPosition(r.x0 + (l - 1) * LANE, 0, -(row * ROW + ROW / 2)); r.tiles.setMatrixAt(idx, mtx); } }
-        r.tiles.instanceMatrix.needsUpdate = true;
-        for (const rl of r.rails) rl.position.z = -camD - VIEW / 2 + 20;
-        for (const o of obs) {
-          const vis = o.d > camD - back - 6 && o.d < camD + VIEW;
-          let m = r.meshes.get(o.id);
-          if (vis && !m && o.t !== 'gap') { if (!(o.t === 'coin' && r.seen.has(o.id))) { m = makeObs(o, r); if (m) r.meshes.set(o.id, m); } }
-          if (m && !vis) { scene.remove(m); r.meshes.delete(o.id); }
-          if (m && o.t === 'coin') m.rotation.z += dt * 4;
-          if (m && o.t === 'guard' && r.killed.has(o.id)) { m.rotation.x = Math.max(-1.5, m.rotation.x - dt * 6); m.position.y -= dt * 3; }
-        }
+        for (let k = 0; k < ROWS; k++) for (let l = 0; l < 3; l++) { const row = row0 + k; if (gapAt(l, row * ROW + .1)) r.tiles.setMatrixAt(k * 3 + l, zero); else { mx.makeTranslation(r.x0 + (l - 1) * LANE, 0, -(row * ROW + ROW / 2)); r.tiles.setMatrixAt(k * 3 + l, mx); } } r.tiles.instanceMatrix.needsUpdate = true; for (const q of r.rails) q.position.z = -camD - VIEW / 2 + 16;
+        for (const o of obs) { if (o.t === 'gap') continue; const vis = o.d > camD - back - 3 && o.d < camD + VIEW * .8; let m = r.ms.get(o.id); if (vis && !m && !((o.t === 'coin' || o.t === 'pow') && r.seen.has(o.id))) { m = make(o, r); r.ms.set(o.id, m); } if (m && !vis) { scene.remove(m); r.ms.delete(o.id); } if (m && (o.t === 'coin' || o.t === 'pow')) m.children[0].rotation.y += dt * 4; if (m && o.t === 'guard' && r.down.has(o.id)) { m.rotation.x = Math.max(-1.5, m.rotation.x - dt * 7); m.position.z -= dt * 5; } }
       }
-      for (let i = obs.length - 1; i >= 0; i--) if (obs[i].d < camD - 60 && R.every((r) => r.d > obs[i].d + 5 || r.out)) obs.splice(i, 1);
-      for (const c of clouds) if (c.position.z > -camD + 20) c.position.z -= VIEW + 20;
-      for (const l of lanterns) if (l.position.z > -camD + 10) l.position.z -= VIEW;
-      sun.position.z = -camD - 260; sunRim.position.z = -camD - 259;
+      for (let i = obs.length - 1; i >= 0; i--) if (obs[i].d < camD - 40) obs.splice(i, 1); for (const m of [...towers, ...clouds]) if (m.position.z > -camD + 24) m.position.z -= VIEW + 40;
       st.render(dt);
     },
+    onButton(p, id, down) { if (id === 'slash' && down) slash(p); },
     onEvent(p, ev) {
-      const r = R.find((x) => x.p === p); if (!r || !started || over || r.out || r.finishT) return;
-      if ((ev.e === 'flick' && ev.dir === 'up') || ev.e === 'jump') { if (r.y <= .35 && r.falling <= 0) { r.vy = 9.5; A.sfx('whoosh', { pitch: 1.4, vol: .5 }); ctx.buzz(p, 15); } }
-      else if (ev.e === 'swing') {
-        r.slashT = .25; A.sfx('slice', { vol: .6 });
-        const g = obs.find((o) => o.t === 'guard' && !r.killed.has(o.id) && o.d > r.d - .5 && o.d < r.d + 8 && Math.abs((o.lane - 1) * LANE - r.x) < LANE * .7);
-        if (g) { r.killed.add(g.id); r.guards++; A.sfx('block'); ctx.buzz(p, 40); const m = r.meshes.get(g.id); st.particles.burst(new THREE.Vector3(r.x0 + (g.lane - 1) * LANE, 1.5, -g.d), { n: 30, colors: [0xffb000, 0xffffff, r.p.color.hex], speed: 6 }); if (m) m.userData.dead = true; }
-      }
+      const r = R.find((x) => x.p === p); if (ev.e !== 'flick' || !r || !live || over || r.out || r.fin) return; const soon = (t) => obs.some((o) => t.includes(o.t) && o.lane === r.lane && o.d > r.d && o.d - r.d < r.v * .3);
+      if (ev.dir === 'up' && r.y <= .1 && r.fall <= 0) { r.vy = r.pow.boots ? 13 : 10; r.slide = 0; A.sfx('whoosh', { pitch: 1.4, vol: .5 }); if (soon(['hurdle', 'gap'])) perfect(r); }
+      else if (ev.dir === 'down') { r.slide = .75; if (r.y > .1) r.vy = -16; A.sfx('slide'); if (soon(['beam'])) perfect(r); } else if (ev.dir === 'fwd') slash(p);
     },
     destroy() {},
   };
+  function slash(p) {
+    const r = R.find((x) => x.p === p); if (!r || !live || over || r.out || r.slash > .1) return; r.slash = .3; A.sfx('slice', { vol: .6 }); const o = obs.find((x) => x.t === 'guard' && !r.down.has(x.id) && x.d > r.d - .5 && x.d < r.d + 9 && Math.abs((x.lane - 1) * LANE - r.x) < LANE * .7);
+    if (o) { r.down.add(o.id); r.guards++; A.sfx('parry', { pitch: .8 }); ctx.buzz(p, 'hit'); ctx.pop(...at(r), '+50'); st.particles.burst(V(r.x0 + (o.lane - 1) * LANE, 1.6, -o.d), { n: 34, colors: [0xffb84d, 0xffffff, glowOf(p).getHex()], speed: 6 }); }
+  }
 }

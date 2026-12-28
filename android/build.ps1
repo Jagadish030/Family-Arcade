@@ -32,10 +32,11 @@ foreach ($d in @('fonts', 'icons', 'env', 'models')) { Copy-Item -Recurse "$web\
 Copy-Item "$web\CREDITS.txt" "$dst\CREDITS.txt"
 New-Item -ItemType Directory -Force "$dst\css", "$dst\js\core", "$dst\js\tv", "$dst\js\games", "$dst\vendor", "$dst\vendor\three-addons" | Out-Null
 Copy-Item "$web\vendor\three-addons\*.js" "$dst\vendor\three-addons\"
-Copy-Item "$web\css\base.css", "$web\css\tv.css" "$dst\css\"
+Copy-Item "$web\css\base.css", "$web\css\tv.css", "$web\css\moves.css" "$dst\css\"
 Copy-Item "$web\js\core\*.js" "$dst\js\core\"
 Copy-Item "$web\js\tv\*.js" "$dst\js\tv\"
 Copy-Item "$web\js\games\*.js" "$dst\js\games\"
+Copy-Item -Recurse "$web\js\games\classic" "$dst\js\games\classic"
 Copy-Item "$web\vendor\peerjs.min.js", "$web\vendor\qrcode.min.js", "$web\vendor\three.module.min.js", "$web\vendor\three.LICENSE.txt" "$dst\vendor\"
 $list = @($Site | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() -replace '["\\]', '' } | Where-Object { $_ })
 $arr = ($list | ForEach-Object { '"' + $_ + '"' }) -join ','

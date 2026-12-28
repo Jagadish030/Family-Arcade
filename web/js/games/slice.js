@@ -1,171 +1,107 @@
-/* Slice Fest: fruit is thrown up; move your blade (where the phone points) fast through it.
-   Classic: the team can drop only a few fruit. Rush: 60 s with freeze, frenzy and double fruit.
-   Calm: 90 s, no firecrackers. Slicing a firecracker costs points and stuns your blade. */
-import { C, W, H, uiText, keyCircle, arena, roundRect } from '../tv/fx2d.js';
-const mix = (hex, to, k) => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; const m = (c) => Math.round(c + (to - c) * k); return `rgb(${m(r)},${m(g)},${m(b)})`; };
-const lighten = (h, k) => mix(h, 255, k), darken = (h, k) => mix(h, 0, k);
+/* Slice Fest: fruit flies up, your blade follows the phone. Sweep fast through it: each fruit is cut exactly where
+   your blade crossed it. Three or more in one sweep is a combo. Crackers cost points and stun the blade.
+   Classic: the family can drop only a few · Rush: 60 s with ice, frenzy and double fruit · Calm: 90 s, no crackers.
+   Every round ends on a giant fruit that everybody slashes together. */
+import { THREE, glowSprite, textTexture } from '../tv/stage3d.js';
+import { V, mat, mesh, still, canvasTex, streak, glowOf, weather, plankTex, backdrop } from '../tv/kit.js';
 import { rand, pick, clamp } from '../core/util.js';
 
-const FRUITS = [
-  { id: 'mango', r: 56, skin: '#ffb000', flesh: '#ffd35a', seed: '#e8a400', leaf: '#12a150', oval: 1.25 },
-  { id: 'melon', r: 74, skin: '#12a150', flesh: '#ff4d6a', seed: '#111111', stripe: '#0b6e35' },
-  { id: 'orange', r: 52, skin: '#ff8a1a', flesh: '#ffb45a', seed: '#fff1c0' },
-  { id: 'coconut', r: 60, skin: '#6b3b1f', flesh: '#f4e9d4', seed: '#e9dcc1' },
-  { id: 'pome', r: 54, skin: '#c8102e', flesh: '#ff5a76', seed: '#ffd0da', crown: true },
-  { id: 'guava', r: 50, skin: '#9cd64b', flesh: '#ff9aa8', seed: '#f4e9d4' },
-];
+const blot = (g, n, col, a, r0, r1) => { for (let i = 0; i < n; i++) { g.globalAlpha = Math.random() * a; g.fillStyle = pick(col); g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 256, rand(r0, r1), rand(r0, r1), 0, 0, 7); g.fill(); } g.globalAlpha = 1; };
+const FRUIT = {
+  melon: { r: 1.02, rough: .32, juice: 0xff3d55, skin: (g) => { g.fillStyle = '#4f9a3c'; g.fillRect(0, 0, 512, 256); for (let i = 0; i < 11; i++) { const x = i * 46.5; g.strokeStyle = '#1c4d22'; g.lineWidth = 15; g.beginPath(); g.moveTo(x, 0); for (let y = 0; y <= 256; y += 10) g.lineTo(x + Math.sin(y * .16 + i * 2) * 7 + rand(-4, 4), y); g.stroke(); } blot(g, 260, ['#dff0b0', '#143d1a'], .16, 2, 9); }, cut: ['#2f7a2f', '#e9f3cf', '#ff4a5e', '#e8233f'], seeds: ['#1a0d08', 34, .42, .78, 7, 11] },
+  orange: { r: .74, rough: .55, juice: 0xffa030, skin: (g) => { g.fillStyle = '#f98a16'; g.fillRect(0, 0, 512, 256); blot(g, 2600, ['#ffb14d', '#d86a05'], .4, 1, 2.4); }, cut: ['#f98a16', '#fff0cf', '#ffa82e', '#ff9413'], wedges: 10 },
+  mango: { r: .82, sx: .84, sy: 1.18, rough: .4, juice: 0xffc02a, skin: (g) => { const q = g.createLinearGradient(0, 0, 0, 256); q.addColorStop(0, '#d9462a'); q.addColorStop(.35, '#f29a1c'); q.addColorStop(1, '#e9c22d'); g.fillStyle = q; g.fillRect(0, 0, 512, 256); blot(g, 700, ['#6b9a2c', '#ffdf7a', '#8f2d12'], .22, 1, 5); }, cut: ['#d98a1c', '#ffcf3f', '#ffc12b', '#ffb317'], stone: '#e8c98a' },
+  apple: { r: .72, sy: .92, rough: .24, juice: 0xfff0c0, skin: (g) => { g.fillStyle = '#b8131d'; g.fillRect(0, 0, 512, 256); for (let i = 0; i < 420; i++) { g.strokeStyle = `rgba(${Math.random() < .5 ? '232,120,60' : '90,4,14'},${Math.random() * .1})`; g.lineWidth = .6 + Math.random() * 1.6; const x = Math.random() * 512; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + rand(-10, 10), 256); g.stroke(); } blot(g, 260, ['#ffe0a0'], .5, .8, 1.6); }, cut: ['#b8131d', '#fdf4d8', '#fbeec6', '#f7e4ae'], seeds: ['#4a2410', 5, .16, .22, 9, 15] },
+  coconut: { r: .78, rough: .95, juice: 0xffffff, skin: (g) => { g.fillStyle = '#5f3a1f'; g.fillRect(0, 0, 512, 256); for (let i = 0; i < 1900; i++) { g.strokeStyle = `rgba(${Math.random() < .5 ? '160,112,68' : '40,20,8'},${Math.random() * .6})`; g.lineWidth = 1 + Math.random(); const x = Math.random() * 512, y = Math.random() * 256; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rand(-14, 14), y + rand(8, 30)); g.stroke(); } }, cut: ['#4a2a14', '#6b4222', '#fbfaf4', '#e9ecec'], hollow: true },
+  kiwi: { r: .62, sy: 1.14, rough: .9, juice: 0x9ad43a, skin: (g) => { g.fillStyle = '#7d5c31'; g.fillRect(0, 0, 512, 256); blot(g, 2200, ['#a5824d', '#4e3618'], .5, .8, 2); }, cut: ['#7d5c31', '#a8d74a', '#8fc936', '#e7f2b0'], seeds: ['#18200c', 46, .26, .5, 3, 7] },
+};
+const SPECIAL = { gold: ['+50', 0xffc93a], freeze: ['ICE', 0x59cfff], frenzy: ['FRENZY', 0xff9a3a], double: ['2X', 0xff5a7a] };
 
 export default async function create(ctx) {
-  const cv = ctx.canvas2d(), ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode;
-  const S = new Map(ps.map((p) => [p, { score: 0, sliced: 0, bombs: 0, bestCombo: 0, trail: [], stun: 0, x: W / 2, y: H / 2, swing: [] }]));
-  ctx.hud.players(ps, { digits: 4 });
-  ctx.layout(null, { kind: 'buttons', hint: 'Point at the TV and sweep fast through the fruit.', buttons: [], big: 'Your phone is the blade', touch: { mode: 'slash', label: 'Swipe through the fruit', hint: 'The pad is the TV: swipe your finger through the fruit' } });
-  const bg = document.createElement('canvas'); bg.width = W; bg.height = H; paintBg(bg.getContext('2d'));
-  const splat = document.createElement('canvas'); splat.width = W / 2; splat.height = H / 2; const sg = splat.getContext('2d');
-  const items = [], halves = [];
-  let time = mode === 'arcade' ? 60 : mode === 'zen' ? 90 : 0, drops = 0, maxDrops = 3 + Math.max(0, ps.length - 1), started = false, over = false;
-  let waveT = 1, freeze = 0, frenzy = 0, double = 0;
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode, place = ctx.place, classic = mode === 'classic', calm = mode === 'zen';
+  const st = ctx.stage3d({ fov: 40, bg: [0xbcd9ea, 0x141a30, 0xbfe2ee][place], fogNear: 40, fogFar: 160, hdr: place === 1 ? 'night' : 'day', shadows: 11 }), { scene, camera } = st; camera.position.set(0, 0, 13.4); camera.lookAt(0, 0, 0);
+  st.sun.position.set(-6, 9, 10); st.recOn = true; const tick = buildPlace(st, place), HH = 13.4 * Math.tan(20 * Math.PI / 180), HW = HH * 16 / 9, G = 13.5;
 
-  (async () => {
-    ctx.hud.banner(mode === 'classic' ? 'Classic' : mode === 'arcade' ? 'Rush' : 'Calm', { sub: mode === 'zen' ? 'No crackers. Just fruit.' : 'Never slice the firecrackers', ms: 2200 });
-    await ctx.wait(2.4); await ctx.hud.countdown(3); started = true; A.music.play(mode === 'zen' ? 'chill' : 'action');
-  })();
+  /* ---------- fruit parts, built once ---------- */
+  const F = {}; for (const [k, f] of Object.entries(FRUIT)) {
+    const skin = new THREE.MeshPhysicalMaterial({ map: canvasTex(512, 256, f.skin), roughness: f.rough, clearcoat: f.rough < .5 ? .6 : 0, clearcoatRoughness: .2 }), face = new THREE.MeshPhysicalMaterial({ map: canvasTex(256, 256, (g) => cutFace(g, f)), roughness: .3, clearcoat: .8, side: THREE.DoubleSide }); F[k] = { f, skin, face, geo: new THREE.SphereGeometry(f.r, 36, 24) }; }
+  function cutFace(g, f) {
+    const [rim, pith, flesh, mid] = f.cut, disc = (r, c) => { g.fillStyle = c; g.beginPath(); g.arc(128, 128, r, 0, 7); g.fill(); }; g.fillStyle = rim; g.fillRect(0, 0, 256, 256); disc(128, rim); disc(119, pith); const q = g.createRadialGradient(128, 128, 8, 128, 128, 108); q.addColorStop(0, mid); q.addColorStop(1, flesh); disc(107, q);
+    if (f.hollow) { disc(78, '#cfd6d8'); const h = g.createRadialGradient(120, 116, 10, 128, 128, 78); h.addColorStop(0, '#8b9599'); h.addColorStop(1, '#f2f5f5'); disc(76, h); } if (f.stone) { g.fillStyle = f.stone; g.beginPath(); g.ellipse(128, 128, 30, 62, 0, 0, 7); g.fill(); } if (f.wedges) for (let i = 0; i < f.wedges; i++) { g.strokeStyle = 'rgba(255,240,205,.95)'; g.lineWidth = 5; const a = i / f.wedges * 6.283; g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + Math.cos(a) * 106, 128 + Math.sin(a) * 106); g.stroke(); } blotFlesh(g);
+    if (f.seeds) { const [c, n, r0, r1, w, h] = f.seeds; g.fillStyle = c; for (let i = 0; i < n; i++) { const a = i / n * 6.283 + rand(-.06, .06), r = rand(r0, r1) * 128; g.save(); g.translate(128 + Math.cos(a) * r, 128 + Math.sin(a) * r); g.rotate(a + Math.PI / 2); g.beginPath(); g.ellipse(0, 0, w / 2, h / 2, 0, 0, 7); g.fill(); g.restore(); } }
+  }
+  function blotFlesh(g) { for (let i = 0; i < 500; i++) { const a = rand(0, 6.283), r = Math.sqrt(Math.random()) * 104; g.fillStyle = `rgba(255,255,255,${Math.random() * .12})`; g.fillRect(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 2, 5); } }
+  function whole(kind, k = 1) {
+    const g = new THREE.Group(), P = F[kind], b = mesh(P.geo, P.skin, 0, 0, 0, g); b.scale.set(P.f.sx || 1, P.f.sy || 1, P.f.sx || 1); const top = P.f.r * (P.f.sy || 1); if (kind !== 'coconut' && kind !== 'kiwi') { mesh(new THREE.CylinderGeometry(.03, .045, .24, 8), mat(0x54381c, .9), 0, top + .06, 0, g, false).rotation.z = .25; if (kind !== 'melon') { const l = mesh(new THREE.SphereGeometry(.2, 12, 8), mat(0x3f7f2d, .5), .17, top + .07, 0, g, false); l.scale.set(1, .14, .46); l.rotation.z = .35; } } g.scale.setScalar(k); return g;
+  }
+  function cracker() { const g = new THREE.Group(), red = new THREE.MeshPhysicalMaterial({ color: 0xc3161c, roughness: .35, clearcoat: .7 }); mesh(new THREE.CylinderGeometry(.42, .42, 1.5, 28), red, 0, 0, 0, g); for (const y of [-.76, .76]) mesh(new THREE.CylinderGeometry(.45, .45, .1, 28), mat(0xf0c050, .25, .9), 0, y, 0, g); mesh(new THREE.CylinderGeometry(.428, .428, .4, 28), mat(0xf0c050, .3, .8), 0, 0, 0, g); mesh(new THREE.TorusGeometry(.2, .025, 6, 14, 2.2), mat(0x3a2a1a, 1), .18, .82, 0, g, false); const s = glowSprite(0xffc860, 1.4, 1); s.position.set(.36, 1, 0); g.add(s); g.userData.spark = s; return g; }
+  function orb(k) { const g = new THREE.Group(), [t, c] = SPECIAL[k]; mesh(new THREE.IcosahedronGeometry(.68, 1), new THREE.MeshPhysicalMaterial({ color: c, roughness: .08, metalness: .3, clearcoat: 1, emissive: c, emissiveIntensity: .45, flatShading: true }), 0, 0, 0, g); g.add(glowSprite(c, 3.4, .6)); const tx = textTexture(t, { size: 100, color: '#ffffff' }), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthTest: false })); s.scale.set(.75 * tx.userData.w / tx.userData.h, .75, 1); s.renderOrder = 4; g.add(s); return g; }
 
-  function launch(kind, x) {
-    const f = kind === 'gold' ? { id: 'gold', r: 48 } : kind === 'bomb' ? { id: 'bomb', r: 50 } : kind === 'freeze' ? { id: 'freeze', r: 52 } : kind === 'frenzy' ? { id: 'frenzy', r: 52 } : kind === 'double' ? { id: 'double', r: 52 } : pick(FRUITS);
-    const sx = x != null ? x : rand(260, W - 260);
-    items.push({ f, x: sx, y: H + 80, vx: (W / 2 - sx) * rand(.15, .5) + rand(-120, 120), vy: -rand(1300, 1650) * Math.sqrt(D * .9 + .1), rot: rand(0, 6), vr: rand(-3, 3), alive: true });
+  /* ---------- players ---------- */
+  const S = new Map(ps.map((p) => [p, { score: 0, cut: 0, bad: 0, best: 0, clean: 0, stun: 0, x: .5, y: .5, q: V(), swing: [], force: 0, rib: streak(scene, glowOf(p), 14), tip: glowSprite(glowOf(p), .7, .9) }])); for (const s of S.values()) { s.tip.userData.still = true; scene.add(s.tip); }
+  ctx.hud.players(ps, { digits: 4 }); ctx.layout(null, { kind: 'buttons', hint: 'Sweep fast through the fruit', buttons: [], touch: { mode: 'slash', label: 'Swipe through the fruit', hint: 'The pad is the TV: swipe your finger through the fruit' } });
+  const items = [], parts = [], total = classic ? 0 : calm ? 90 : 60; let time = total, el = 0, drops = 0, live = false, over = false, waveT = .6, nW = 0, freeze = 0, frenzy = 0, dbl = 0, giant = null, finale = false; const maxDrops = 5 + Math.floor(ps.length / 2) + Math.max(...ps.map((p) => p.help || 0));
+  (async () => { ctx.hud.banner({ classic: 'Classic', arcade: 'Rush', zen: 'Calm' }[mode], { sub: calm ? 'No crackers. Just fruit.' : 'Never slice the red crackers', ms: 2200 }); await ctx.wait(2.4); await ctx.hud.countdown(3); live = true; A.music.play(calm ? 'chill' : 'action'); })();
+  function launch(t, o = {}) { const kind = t === 'fruit' ? pick(Object.keys(F)) : t, g = t === 'fruit' ? whole(kind) : t === 'bomb' ? cracker() : orb(t), x = o.x ?? rand(-HW * .72, HW * .72); g.position.set(x, -HH - 1.2, o.z ?? rand(-.6, .6)); scene.add(g); items.push({ t, kind, g, r: t === 'fruit' ? F[kind].f.r : .72, v: V(o.vx ?? -x * rand(.12, .38) + rand(-.8, .8), o.vy ?? rand(12.6, 15.2), 0), w: V(rand(-2.5, 2.5), rand(-2.5, 2.5), rand(-2, 2)), on: true }); }
+  function wave() { // warm-up singles, then fans, rows and showers
+    nW++; const n = Math.min(7, Math.round(rand(1.2, 2.2 + nW * .18 * D + ps.length * .3))), shape = nW < 3 ? 0 : Math.floor(rand(0, 4)), bad = calm ? 0 : .06 + Math.min(.12, nW * .008) * D; for (let i = 0; i < n; i++) { const o = shape === 1 ? { x: (i - (n - 1) / 2) * 2.1, vx: 0, vy: 14 } : shape === 2 ? { x: rand(-.6, .6), vx: (i - (n - 1) / 2) * 1.5, vy: 14.6 } : {}; ctx.wait(shape === 1 ? 0 : i * rand(.07, .2)).then(() => !over && !giant && launch(Math.random() < bad ? 'bomb' : 'fruit', o)); } if (mode === 'arcade' && Math.random() < .17) launch(pick(['freeze', 'frenzy', 'double'])); if (Math.random() < .09) launch('gold', { vy: 16 });
   }
-  function wave() {
-    const n = Math.round(rand(1, 3 + D * 1.5));
-    for (let i = 0; i < n; i++) setTimeout(() => { if (!over) launch(Math.random() < (mode === 'zen' ? 0 : .13 * D) ? 'bomb' : 'fruit'); }, i * rand(90, 260));
-    if (mode === 'arcade' && Math.random() < .14) launch(pick(['freeze', 'frenzy', 'double']));
-    if (Math.random() < .07) setTimeout(() => !over && launch('gold'), 400);
-  }
+  function startGiant(last) { finale = last; const kind = pick(['melon', 'orange', 'coconut']), g = whole(kind, 1); giant = { kind, g, k: 2.6, hp: Math.round((10 + ps.length * 7) * (last ? 1 : .8)), t: last ? 9 : 7, hit: 0 }; giant.max = giant.hp; g.position.set(0, -HH - 4, -.5); g.scale.setScalar(giant.k); scene.add(g); ctx.hud.banner('Giant fruit!', { sub: 'Everyone slash it', ms: 1500, tone: 'good' }); A.sfx('boss'); ctx.buzz(null, 'rumble'); ctx.tell(null, 'Slash, slash, slash!', 'now', 2500); }
 
-  function shade(g, r, ov, base, rim) { // a lit sphere: light from the top left, deep at the rim
-    const gr = g.createRadialGradient(-r * .35 * ov, -r * .4, r * .08, 0, 0, r * 1.05 * Math.max(1, ov));
-    gr.addColorStop(0, lighten(base, .45)); gr.addColorStop(.45, base); gr.addColorStop(1, rim || darken(base, .55)); return gr;
+  /** cut a sphere at distance c (in radii) from its middle, across direction d */
+  function split(kind, pos, d, c, k = 1, power = 1, spin = null) {
+    const P = F[kind], r = P.f.r, th = Math.acos(clamp(c, -.86, .86)), nrm = V(-d.y, d.x, 0).normalize(), cr = r * Math.sin(th) * .995, cy = r * Math.cos(th); for (const s of [1, -1]) { const g = new THREE.Group(), geo = new THREE.SphereGeometry(r, 32, 16, 0, 6.2832, s > 0 ? 0 : th, s > 0 ? th : Math.PI - th); mesh(geo, P.skin, 0, 0, 0, g); const cap = mesh(new THREE.CircleGeometry(cr, 36), P.face, 0, cy, 0, g); cap.rotation.x = Math.PI / 2 * s; g.position.copy(pos); g.scale.setScalar(k); g.quaternion.setFromUnitVectors(V(0, 1, 0), nrm); g.rotateX(s * -.35); scene.add(g); parts.push({ g, v: nrm.clone().multiplyScalar(s * 2.6 * power).add(V(rand(-.4, .4), 2.2, s * .4)), w: V(s * rand(2, 4.5), rand(-1, 1), s * rand(-2, 2)), geo }); } void spin;
   }
-  function drawFruit(g, f, r, rot, half = 0) {
-    g.save(); g.rotate(rot);
-    if (f.id === 'bomb') { // a red paper firecracker with a lit fuse
-      const gr = g.createLinearGradient(-r * .55, 0, r * .55, 0); gr.addColorStop(0, '#7a0f12'); gr.addColorStop(.35, '#e2352b'); gr.addColorStop(.6, '#ff6a4d'); gr.addColorStop(1, '#5c0a0c');
-      g.fillStyle = gr; roundRect(g, -r * .55, -r, r * 1.1, r * 2, 10); g.fill();
-      g.fillStyle = 'rgba(246,196,83,.9)'; g.fillRect(-r * .55, -r * .2, r * 1.1, r * .4);
-      g.strokeStyle = '#3a2a1a'; g.lineWidth = 4; g.beginPath(); g.moveTo(0, -r); g.quadraticCurveTo(r * .4, -r * 1.4, r * .2, -r * 1.6); g.stroke();
-      const s = 1 + Math.sin(performance.now() / 40) * .3; g.globalCompositeOperation = 'lighter';
-      const sp = g.createRadialGradient(r * .2, -r * 1.6, 0, r * .2, -r * 1.6, 26 * s); sp.addColorStop(0, '#fff'); sp.addColorStop(.3, '#ffcf5a'); sp.addColorStop(1, 'rgba(255,120,40,0)');
-      g.fillStyle = sp; g.beginPath(); g.arc(r * .2, -r * 1.6, 26 * s, 0, 7); g.fill();
-      g.restore(); return;
-    }
-    if (['freeze', 'frenzy', 'double', 'gold'].includes(f.id)) {
-      const col = { freeze: '#4cc9ff', frenzy: '#f6c453', double: '#ff4d8d', gold: '#ffd76a' }[f.id];
-      g.shadowColor = col; g.shadowBlur = 34;
-      g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, k = i % 2 ? r * .55 : r * 1.1; g.lineTo(Math.cos(a) * k, Math.sin(a) * k); } g.closePath();
-      g.fillStyle = shade(g, r, 1, col); g.fill(); g.shadowBlur = 0;
-      g.font = `600 ${r * .62}px Teko`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#10131f'; g.fillText({ freeze: 'ICE', frenzy: 'X5', double: 'X2', gold: '+50' }[f.id], 0, 4);
-      g.restore(); return;
-    }
-    const ov = f.oval || 1;
-    if (half) { // cut face: skin rim, wet flesh, seeds
-      const a0 = half > 0 ? Math.PI : 0, a1 = half > 0 ? Math.PI * 2 : Math.PI;
-      g.beginPath(); g.ellipse(0, 0, r * ov, r, 0, a0, a1); g.closePath(); g.fillStyle = shade(g, r, ov, f.skin); g.fill();
-      g.beginPath(); g.ellipse(0, 0, r * ov * .86, r * .86, 0, a0, a1); g.closePath();
-      const fl = g.createRadialGradient(0, 0, 4, 0, 0, r); fl.addColorStop(0, lighten(f.flesh, .35)); fl.addColorStop(1, f.flesh); g.fillStyle = fl; g.fill();
-      g.fillStyle = f.seed; for (let i = -2; i <= 2; i++) { g.beginPath(); g.ellipse(i * r * .25, half * -r * .3, 4, 7, 0, 0, Math.PI * 2); g.fill(); }
-      g.restore(); return;
-    }
-    g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 24; g.shadowOffsetY = 10;
-    g.beginPath(); g.ellipse(0, 0, r * ov, r, 0, 0, Math.PI * 2); g.fillStyle = shade(g, r, ov, f.skin); g.fill();
-    g.shadowColor = 'transparent';
-    if (f.stripe) { g.save(); g.clip(); g.strokeStyle = f.stripe; g.globalAlpha = .55; g.lineWidth = 11; for (let i = -3; i <= 3; i++) { g.beginPath(); g.moveTo(i * r * .32, -r); g.quadraticCurveTo(i * r * .45, 0, i * r * .32, r); g.stroke(); } g.restore(); }
-    if (f.id === 'coconut') { g.save(); g.clip(); g.strokeStyle = 'rgba(30,15,5,.35)'; g.lineWidth = 2; for (let i = 0; i < 26; i++) { const a = rand(0, 6.28); g.beginPath(); g.moveTo(Math.cos(a) * r * .2, Math.sin(a) * r * .2); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); g.stroke(); } g.restore(); }
-    g.fillStyle = 'rgba(255,255,255,.38)'; g.beginPath(); g.ellipse(-r * .34 * ov, -r * .4, r * .16, r * .26, -.6, 0, Math.PI * 2); g.fill();
-    if (f.leaf) { const lg = g.createLinearGradient(r * .1, -r * 1.1, r * .5, -r * .9); lg.addColorStop(0, '#2fb36a'); lg.addColorStop(1, '#14683e'); g.fillStyle = lg; g.beginPath(); g.ellipse(r * .3, -r * 1.02, 22, 9, -.5, 0, Math.PI * 2); g.fill(); }
-    if (f.crown) { g.fillStyle = darken(f.skin, .3); g.beginPath(); g.moveTo(-14, -r + 4); g.lineTo(-10, -r - 16); g.lineTo(-2, -r - 6); g.lineTo(6, -r - 18); g.lineTo(12, -r + 4); g.fill(); }
-    g.restore();
+  const scr = (v) => st.project(v);
+  function add(s, p, v) { s.score = Math.max(0, s.score + v); ctx.hud.score(p, s.score); }
+  function cut(it, p, s, d, c) {
+    it.on = false; const pos = it.g.position.clone(), [x, y] = scr(pos); scene.remove(it.g);
+    if (it.t === 'bomb') { s.bad++; add(s, p, -100); s.stun = 1.1; s.swing = []; A.sfx('boom'); st.shake(.5); ctx.hud.flash('#ffe2c0', .45); ctx.buzz(p, 'bad'); ctx.tell(p, 'Cracker! Blade stunned', 'bad', 1100); st.particles.burst(pos, { n: 120, colors: [0xffc860, 0xff5a2a, 0xffffff], speed: 12, life: .9 }); ctx.pop(x, y, '-100', { color: '#ff8a7d', size: 1.3 }); return; }
+    s.cut++; s.swing.push(ctx.time); ctx.buzz(p, 'tap'); const m = dbl > 0 ? 2 : 1;
+    if (it.t !== 'fruit') { const col = SPECIAL[it.t][1]; st.particles.burst(pos, { n: 70, colors: [col, 0xffffff], speed: 8 }); if (it.t === 'gold') { add(s, p, 50 * m); A.sfx('coin'); ctx.pop(x, y, `+${50 * m}`, { size: 1.3 }); } else { add(s, p, 10 * m); A.sfx(it.t === 'freeze' ? 'freeze' : 'power'); ctx.buzz(null, 'hit'); if (it.t === 'freeze') freeze = 4; else if (it.t === 'frenzy') frenzy = 4; else dbl = 7; ctx.hud.banner({ freeze: 'Ice: slow fruit', frenzy: 'Frenzy!', double: 'Double points' }[it.t], { ms: 1000, tone: 'good' }); } return; }
+    const clean = Math.abs(c) < .13, v = (10 + (clean ? 5 : 0)) * m; if (clean) { s.clean++; ctx.pop(x, y, `Clean +${v}`, { size: .8 }); } add(s, p, v); A.sfx('slice', { pitch: rand(.85, 1.2) }); A.sfx('squish', { vol: .4 }); split(it.kind, pos, d, c); st.particles.burst(pos, { n: 26, colors: [FRUIT[it.kind].juice], speed: 5.5, life: .7, gravity: -13 });
   }
-
-  function sliceItem(it, p, dirx, diry) {
-    it.alive = false; const s = S.get(p);
-    if (it.f.id === 'bomb') {
-      s.bombs++; s.score = Math.max(0, s.score - 100); ctx.hud.score(p, s.score); s.stun = 1.2;
-      A.sfx('boom'); cv.shake(22); ctx.hud.flash('#fff', .6); ctx.buzz(p, [150, 60, 150]);
-      cv.particles.burst(it.x, it.y, { n: 60, colors: [C.gold, C.red, C.paper, C.ink], speed: 900, size: 12 });
-      cv.pop(it.x, it.y - 60, '-100', { color: C.paper, shadow: C.red, size: 70 });
-      return 0;
-    }
-    if (it.f.id === 'freeze') { freeze = 4; A.sfx('freeze'); ctx.hud.banner('Freeze!', { ms: 900 }); }
-    if (it.f.id === 'frenzy') { frenzy = 4; A.sfx('power'); ctx.hud.banner('Frenzy!', { ms: 900 }); }
-    if (it.f.id === 'double') { double = 6; A.sfx('power', { pitch: 1.3 }); ctx.hud.banner('Double!', { ms: 900 }); }
-    s.sliced++;
-    const pts = (it.f.id === 'gold' ? 50 : 10) * (double > 0 ? 2 : 1); if (it.f.id === 'gold') { A.sfx('coin'); cv.pop(it.x, it.y - 70, '+50', { color: C.gold, size: 66 }); } s.score += pts; ctx.hud.score(p, s.score);
-    A.sfx('slice', { pitch: rand(.85, 1.2) }); ctx.buzz(p, 18);
-    const ang = Math.atan2(diry, dirx);
-    for (const side of [-1, 1]) halves.push({ f: it.f, x: it.x, y: it.y, vx: it.vx * .5 + Math.cos(ang + Math.PI / 2) * side * 260, vy: it.vy * .3 + Math.sin(ang + Math.PI / 2) * side * 260 - 100, rot: ang, vr: side * rand(2, 5), side, t: 0 });
-    if (it.f.flesh) { sg.fillStyle = it.f.flesh; sg.globalAlpha = .55; for (let i = 0; i < 9; i++) { sg.beginPath(); sg.arc(it.x / 2 + rand(-40, 40), it.y / 2 + rand(-40, 40), rand(4, 22), 0, 7); sg.fill(); } sg.globalAlpha = 1; }
-    cv.particles.burst(it.x, it.y, { n: 16, colors: [it.f.flesh || C.paper, it.f.skin || C.gold], speed: 600, size: 10 });
-    return 1;
-  }
-
-  function end() {
-    if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null);
-    ctx.hud.banner(mode === 'classic' ? 'Basket empty!' : 'Time!', { ms: 1400 });
-    const ranking = ps.map((p) => { const s = S.get(p); return { p, score: s.score, line: `${s.sliced} fruit · best combo ${s.bestCombo}${s.bombs ? ` · ${s.bombs} crackers` : ''}`, best: ctx.best(p, s.score) }; }).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
-  }
-
-  function paintBg(g) { // a dark lit stage: the fruit is the colour
-    arena(g, '#2a1426');
-  }
+  function end(text) { if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null); ctx.hud.boss(null); ctx.hud.banner(text, { ms: 1300 }); ctx.finish({ ranking: ps.map((p) => { const s = S.get(p); return { p, score: s.score, line: `${s.cut} fruit · best combo ${s.best} · ${s.clean} clean cuts`, best: ctx.best(p, s.score) }; }).sort((a, b) => b.score - a.score) }); }
+  async function burst() { const g = giant; giant = null; ctx.hud.boss(null); const pos = g.g.position.clone(); scene.remove(g.g); for (let i = 0; i < 3; i++) split(g.kind, pos.clone().add(V(rand(-1, 1), rand(-1, 1), i * .3)), V(Math.cos(i * 1.05), Math.sin(i * 1.05), 0), 0, g.k * (1 - i * .25), 2.4); st.particles.burst(pos, { n: 260, colors: [FRUIT[g.kind].juice, 0xffffff], speed: 15, life: 1.3 }); A.sfx('boom'); A.sfx('squish'); A.sfx('cheer'); st.shake(.6); ctx.slow(.35, .9); ctx.buzz(null, 'win'); for (const p of ps) add(S.get(p), p, 100); ctx.hud.banner('Smashed! +100 each', { ms: 1400, tone: 'good' }); if (finale) { await ctx.wait(1.4); end('Time!'); } }
 
   return {
     update(dt) {
-      const g = cv.begin(dt); g.drawImage(bg, 0, 0); g.drawImage(splat, 0, 0, W, H);
-      const slow = freeze > 0 ? .35 : 1; const sdt = dt * slow;
-      if (started && !over) {
-        if (mode !== 'classic') { time -= dt; ctx.hud.timer(time); if (time <= 0) end(); }
-        else ctx.hud.timer(maxDrops - drops, { label: 'misses left' });
-        freeze = Math.max(0, freeze - dt); frenzy = Math.max(0, frenzy - dt); double = Math.max(0, double - dt);
-        waveT -= dt; if (waveT <= 0) { wave(); waveT = rand(1.3, 2.4) / D; }
-        if (frenzy > 0 && Math.random() < dt * 8) launch('fruit', rand(100, 400) * (Math.random() < .5 ? 1 : -1) + (Math.random() < .5 ? 0 : W));
+      if (st.replaying) { st.render(dt); return; } tick(dt); const k = freeze > 0 ? .4 : 1, h = dt * k;
+      if (live && !over) {
+        el += dt; freeze = Math.max(0, freeze - dt); frenzy = Math.max(0, frenzy - dt); dbl = Math.max(0, dbl - dt); if (classic) { ctx.hud.timer(maxDrops - drops, { label: 'misses left' }); ctx.heat(Math.min(1, el / 90)); if (!giant && el > (S.nextG || 35)) { S.nextG = el + 45; startGiant(false); } } else if (!finale) { time -= dt; ctx.hud.timer(time); ctx.heat(1 - time / total); if (time <= 0 && !giant) { ctx.hud.timer(null); startGiant(true); } }
+        if (!giant) { waveT -= dt; if (waveT <= 0) { wave(); waveT = Math.max(.85, rand(1.5, 2.3) - nW * .03) / D; } if (frenzy > 0 && Math.random() < dt * 9) { const s = Math.random() < .5 ? 1 : -1; launch('fruit', { x: s * HW, vx: -s * rand(3, 6), vy: rand(11, 14) }); } }
+        else { giant.t -= dt; giant.hit = Math.max(0, giant.hit - dt * 5); const g = giant.g; g.position.y += (Math.sin(ctx.time * 1.4) * .4 - g.position.y) * Math.min(1, dt * 3.5); g.rotation.y += dt * .7; g.scale.setScalar(giant.k * (1 + giant.hit * .07)); ctx.hud.boss('Giant fruit', giant.hp / giant.max); if (giant.hp <= 0) burst(); else if (giant.t <= 0) { const f = finale; scene.remove(g); giant = null; ctx.hud.boss(null); ctx.hud.banner('It got away', { ms: 1000 }); if (f) end('Time!'); } }
       }
-      for (const it of items) {
-        if (!it.alive) continue; it.vy += 1500 * sdt; it.x += it.vx * sdt; it.y += it.vy * sdt; it.rot += it.vr * sdt;
-        if (it.y > H + 140 && it.vy > 0) { it.alive = false; if (it.f.id !== 'bomb' && FRUITS.includes(it.f) && mode === 'classic' && started && !over) { drops++; A.sfx('miss'); ctx.hud.flash(C.red, .2); if (drops >= maxDrops) end(); } }
-      }
-      // blades
+      for (const it of items) { if (!it.on) continue; it.v.y -= G * h; it.g.position.addScaledVector(it.v, h); it.g.rotation.x += it.w.x * h; it.g.rotation.y += it.w.y * h; it.g.rotation.z += it.w.z * h; if (it.g.userData.spark) it.g.userData.spark.scale.setScalar(1 + Math.random() * .8); if (it.v.y < 0 && it.g.position.y < -HH - 1.6) { it.on = false; scene.remove(it.g); if (it.t === 'fruit' && classic && live && !over && !giant) { drops++; A.sfx('miss'); ctx.hud.flash('#ff5a4e', .18); if (drops >= maxDrops) end('Basket empty!'); } } }
       for (const p of ps) {
-        const s = S.get(p); s.stun = Math.max(0, s.stun - dt);
-        const [ux, uy] = p.m.screen(false); const x = clamp(ux, -.1, 1.1) * W, y = clamp(uy, -.1, 1.1) * H;
-        const px = s.x, py = s.y; s.x = x; s.y = y;
-        const spd = Math.hypot(x - px, y - py) / Math.max(dt, .001);
-        const cutting = spd > 1050 && s.stun <= 0 && started && !over && p.connected;
-        s.trail.push({ x, y, t: 0, c: cutting }); if (s.trail.length > 12) s.trail.shift();
-        for (const tp of s.trail) tp.t += dt;
-        if (cutting) {
-          let n = 0;
-          for (const it of items) { if (!it.alive) continue; const r = it.f.r + 26; const dx = x - px, dy = y - py, l2 = dx * dx + dy * dy; const t = clamp(((it.x - px) * dx + (it.y - py) * dy) / (l2 || 1), 0, 1); if (Math.hypot(px + dx * t - it.x, py + dy * t - it.y) < r) n += sliceItem(it, p, dx, dy); }
-          if (n) { s.swing.push(...Array(n).fill(ctx.time)); }
+        const s = S.get(p); s.stun = Math.max(0, s.stun - dt); s.force = Math.max(0, s.force - dt); const [ux, uy] = p.m.screen(false), px = s.x, py = s.y; s.x = clamp(ux, -.08, 1.08); s.y = clamp(uy, -.08, 1.08); const dx = (s.x - px) * 16 / 9, dy = s.y - py, L = Math.hypot(dx, dy), v = L / Math.max(dt, .004), e = ctx.ease(p);
+        const a = st.at(px, py, 0), b = st.at(s.x, s.y, 0), sharp = live && !over && s.stun <= 0 && p.connected && (v > .85 / e || s.force > 0), d = V(b.x - a.x, b.y - a.y, 0), dl = d.length(); if (dl > .001) d.multiplyScalar(1 / dl); else d.set(1, 0, 0); s.rib.push(V(b.x, b.y, .9), sharp ? .24 : .09, s.stun > 0 ? .12 : sharp ? 1 : .45); s.tip.position.set(b.x, b.y, 1); s.tip.material.opacity = s.stun > 0 ? .2 : .95; s.tip.visible = p.connected;
+        if (sharp) {
+          const grow = .16 * e + (s.force > 0 ? .3 : 0); for (const it of items) { if (!it.on) continue; const q = it.g.position, t = clamp((q.x - a.x) * d.x + (q.y - a.y) * d.y, 0, dl), ex = q.x - a.x - d.x * t, ey = q.y - a.y - d.y * t, dist = Math.hypot(ex, ey); if (dist < it.r * (it.t === 'bomb' ? .8 : 1) + (it.t === 'bomb' ? 0 : grow)) cut(it, p, s, d, clamp((-(ex * -d.y + ey * d.x)) / it.r, -.8, .8)); }
+          if (giant && Math.abs(giant.g.position.y) < 2 && ctx.time - (s.gT || 0) > .2) { const q = giant.g.position, t = clamp((q.x - a.x) * d.x + (q.y - a.y) * d.y, 0, dl); if (Math.hypot(q.x - a.x - d.x * t, q.y - a.y - d.y * t) < FRUIT[giant.kind].r * giant.k) { s.gT = ctx.time; giant.hp--; giant.hit = 1; add(s, p, 20); A.sfx('squish', { pitch: rand(.6, .9) }); ctx.buzz(p, 'hit'); st.particles.burst(V(b.x, b.y, 2), { n: 22, colors: [FRUIT[giant.kind].juice], speed: 7, life: .6 }); const [sx, sy] = scr(V(b.x, b.y, 0)); ctx.pop(sx, sy, '+20', { size: .8 }); } }
         }
-        s.swing = s.swing.filter((t) => ctx.time - t < .35);
-        if (!cutting && s.swing.length >= 3) { const c = s.swing.length; s.bestCombo = Math.max(s.bestCombo, c); const bonus = c * c * 5; s.score += bonus; ctx.hud.score(p, s.score); cv.pop(x, y - 60, `${c} combo +${bonus}`, { size: 56 + c * 4 }); cv.shake(4 + c); A.sfx('combo', { n: c }); s.swing = []; }
-        else if (!cutting && s.swing.length) s.swing = [];
+        s.swing = s.swing.filter((t) => ctx.time - t < .55); const last = s.swing[s.swing.length - 1]; if (s.swing.length >= 3 && (!sharp || ctx.time - last > .22)) { const c = s.swing.length, bonus = c * c * 5; s.best = Math.max(s.best, c); s.swing = []; add(s, p, bonus); A.sfx('combo', { n: c }); if (c >= 4) ctx.perfect(p, `${c} in one sweep +${bonus}`, s.x, s.y - .08); else { ctx.pop(s.x, s.y - .08, `${c} combo +${bonus}`, { size: 1.2 }); ctx.buzz(p, 'big'); } } else if (s.swing.length && s.swing.length < 3 && ctx.time - last > .4) s.swing = [];
       }
-      for (const it of items) if (it.alive) { g.save(); g.translate(it.x, it.y); drawFruit(g, it.f, it.f.r, it.rot); g.restore(); }
-      for (let i = halves.length - 1; i >= 0; i--) { const h = halves[i]; h.t += sdt; h.vy += 1500 * sdt; h.x += h.vx * sdt; h.y += h.vy * sdt; h.rot += h.vr * sdt; g.save(); g.translate(h.x, h.y); drawFruit(g, h.f, h.f.r, h.rot, h.side); g.restore(); if (h.y > H + 200) halves.splice(i, 1); }
-      for (let i = items.length - 1; i >= 0; i--) if (!items[i].alive) items.splice(i, 1);
-      for (const p of ps) {
-        const s = S.get(p), tr = s.trail; if (tr.length < 2) continue;
-        g.lineCap = 'round'; g.lineJoin = 'round';
-        for (let i = 1; i < tr.length; i++) { const a = tr[i - 1], b = tr[i]; const w = (i / tr.length) * (b.c ? 26 : 10); if (w < 1) continue; g.save(); g.globalCompositeOperation = 'lighter'; g.shadowColor = p.color.hex; g.shadowBlur = b.c ? 24 : 8; g.strokeStyle = b.c ? p.color.hex : 'rgba(220,230,255,.35)'; g.lineWidth = w; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); if (b.c) { g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = w * .3; g.stroke(); } g.restore(); }
-        const l = tr[tr.length - 1]; keyCircle(g, l.x, l.y, 11, s.stun > 0 ? '#444a5c' : p.color.hex, 0);
-        if (s.stun > 0) uiText(g, 'stunned', l.x, l.y - 36, { size: 26 });
-      }
-      if (freeze > 0) { g.fillStyle = 'rgba(46,197,240,.12)'; g.fillRect(0, 0, W, H); }
-      cv.end(dt);
+      for (let i = items.length - 1; i >= 0; i--) if (!items[i].on) items.splice(i, 1);
+      for (let i = parts.length - 1; i >= 0; i--) { const q = parts[i]; q.v.y -= G * h; q.g.position.addScaledVector(q.v, h); q.g.rotation.x += q.w.x * h; q.g.rotation.y += q.w.y * h; q.g.rotation.z += q.w.z * h; if (q.g.position.y < -HH - 5) { scene.remove(q.g); q.geo.dispose(); parts.splice(i, 1); } }
+      st.render(dt);
     },
+    onEvent(p, ev) { if (ev.e === 'swing') { const s = S.get(p); s.force = .16; A.sfx('whoosh', { pitch: rand(1.2, 1.5), vol: .35 }); } },
     destroy() {},
   };
+}
+function buildPlace(st, place) {
+  const s = st.scene, g = still(new THREE.Group()), T = [], R = (a, b) => rand(a, b), L = []; s.add(g); s.background = new THREE.Color(0x0a0d14);
+  const blob = (c, x, y, w, h, col, a = 1) => { c.globalAlpha = a; c.fillStyle = col; c.beginPath(); c.ellipse(x, y, w, h, R(0, 3), 0, 7); c.fill(); c.globalAlpha = 1; };
+  if (place === 0) { // an orchard at golden hour, far out of focus
+    for (let i = 0; i < 46; i++) L.push([R(0, 1280), R(20, 420), R(14, 46), pick(['#fff0b0', '#d9f08a', '#ffd98a']), R(.05, .2)]);
+    backdrop(st, (c, w, h) => { const q = c.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#e9cf8a'); q.addColorStop(.35, '#8fa04a'); q.addColorStop(.62, '#3f5a22'); q.addColorStop(1, '#1c2a10'); c.fillStyle = q; c.fillRect(0, 0, w, h); for (let i = 0; i < 260; i++) blob(c, R(0, w), R(-40, h * .62), R(18, 80), R(14, 50), pick(['#29451a', '#3c6322', '#5b832c', '#7fa33a', '#1d3312']), R(.35, .85)); for (let i = 0; i < 40; i++) blob(c, R(0, w), R(60, h * .55), 9, 10, '#c2331c', .9); for (let i = 0; i < 8; i++) { c.fillStyle = '#2b2013'; c.fillRect(i * 170 + R(0, 60), h * .4, R(18, 34), h * .4); } for (let i = 0; i < 60; i++) blob(c, R(0, w), R(h * .7, h), R(40, 160), 12, pick(['#6f8a2f', '#2c4216', '#93a748']), .5); }, { blur: 17, lights: L }); const w = weather(st, 'petals', 90, 26); T.push((dt) => w.tick(dt));
+  } else if (place === 1) { // a night market street: rows of warm bulbs
+    for (let i = 0; i < 60; i++) L.push([R(0, 1280), 70 + (i % 4) * 62 + Math.sin(i) * 26, R(13, 40), pick(['#ffb45a', '#ff8a4a', '#ffd58a', '#ff5a4a', '#5ad0ff']), R(.16, .5)]);
+    backdrop(st, (c, w, h) => { const q = c.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#0a0f1d'); q.addColorStop(.5, '#3a2118'); q.addColorStop(1, '#120d0c'); c.fillStyle = q; c.fillRect(0, 0, w, h); for (let i = 0; i < 9; i++) { const x = i * 150 - 20; c.fillStyle = pick(['#8f2a20', '#b06a24', '#215a5e', '#7a1f3a']); c.fillRect(x, 270, 138, 70); c.fillStyle = '#f0a550'; c.fillRect(x + 8, 340, 122, 80); c.fillStyle = '#3a2112'; c.fillRect(x, 420, 138, 90); for (let k = 0; k < 16; k++) blob(c, x + R(6, 130), 415 + R(-10, 8), 12, 12, pick(['#ef8a1c', '#b8131d', '#6d9a30', '#e9c22d'])); } for (let i = 0; i < 26; i++) { const x = R(0, w); c.fillStyle = 'rgba(8,8,12,.85)'; c.fillRect(x, 380, 34, 170); blob(c, x + 17, 372, 17, 20, '#0a0a10', .85); } }, { blur: 12, lights: L }); st.sun.intensity = 2.6;
+  } else { // the sea at noon, sun glitter on the water
+    for (let i = 0; i < 70; i++) L.push([R(0, 1280), R(330, 520), R(6, 22), '#ffffff', R(.08, .34)]);
+    backdrop(st, (c, w, h) => { const q = c.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#4f9fd0'); q.addColorStop(.44, '#cfe9f0'); q.addColorStop(.46, '#1a86a0'); q.addColorStop(.72, '#46b9bd'); q.addColorStop(.78, '#e9d9ad'); q.addColorStop(1, '#c7a873'); c.fillStyle = q; c.fillRect(0, 0, w, h); for (let i = 0; i < 14; i++) blob(c, R(0, w), R(60, 250), R(70, 180), R(16, 40), '#ffffff', .6); for (const x of [60, 210, 1130, 1240]) { c.strokeStyle = '#5a4630'; c.lineWidth = 26; c.beginPath(); c.moveTo(x, 640); c.quadraticCurveTo(x + 10, 360, x + 50, 190); c.stroke(); for (let k = 0; k < 11; k++) { c.strokeStyle = pick(['#2d5f2a', '#3f8238', '#1d4520']); c.lineWidth = 20; const a = k / 11 * 6.28; c.beginPath(); c.moveTo(x + 50, 190); c.quadraticCurveTo(x + 50 + Math.cos(a) * 80, 150 + Math.sin(a) * 60, x + 50 + Math.cos(a) * 160, 220 + Math.sin(a) * 100); c.stroke(); } } }, { blur: 13, lights: L });
+  }
+  const tb = mesh(new THREE.BoxGeometry(30, 1, 7), new THREE.MeshStandardMaterial({ map: plankTex([['#a8713f', '#8f5c30', '#9a6838'], ['#8a5a34', '#734826', '#80522e'], ['#d8b888', '#c3a070', '#cfae7c']][place], [3, 2]), roughness: .62 }), 0, -5.2, -1.5, g); tb.receiveShadow = true; return (dt) => T.forEach((f) => f(dt)); // the counter in front
 }

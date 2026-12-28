@@ -88,6 +88,22 @@ class Audio {
       case 'spell': this.tone({ f: 660 * p, f2: 1980 * p, d: .5, type: 'triangle', v: .14 * v, verb: .6 }); this.noise({ d: .5, f: 5000, type: 'highpass', v: .08 * v }); break;
       case 'freeze': this.tone({ f: 2400 * p, f2: 1600, d: .5, type: 'sine', v: .12 * v, verb: .7 }); break;
       case 'combo': this.tone({ f: NOTE(72 + (o.n || 0) % 12) , d: .12, type: 'square', v: .08 * v, filter: { f: 3000 } }); break;
+      // 3.0: fuller, layered effects
+      case 'perfect': [0, 7, 12, 19].forEach((n, i) => this.tone({ f: NOTE(79 + n) * p, d: .7, type: 'sine', v: .1 * v, t: i * .035, verb: .8 })); this.noise({ d: .5, f: 8000, type: 'highpass', v: .05 * v, verb: .5 }); this.tone({ f: 90, f2: 45, d: .4, v: .4 * v }); break;
+      case 'parry': this.tone({ f: 1900 * p, f2: 1700 * p, d: .5, type: 'triangle', v: .16 * v, verb: .6 }); this.tone({ f: 2870 * p, d: .35, v: .08 * v, verb: .5 }); this.noise({ d: .08, f: 6000, q: 2, v: .3 * v }); break;
+      case 'splash': this.noise({ d: .5, f: 1400, f2: 500, q: .8, v: .3 * v, verb: .3 }); this.tone({ f: 420, f2: 160, d: .14, v: .15 * v }); break;
+      case 'squish': this.noise({ d: .13, f: 900 * p, f2: 380, q: 1.8, v: .5 * v }); this.tone({ f: 300 * p, f2: 110, d: .1, v: .28 * v }); this.noise({ d: .2, f: 3200 * p, q: 1.4, v: .16 * v, t: .02 }); break;
+      case 'skid': this.noise({ d: .35, f: 2600 * p, f2: 1900, q: 7, v: .2 * v }); break;
+      case 'slide': this.noise({ d: .45, f: 1700, f2: 600, q: 1.2, v: .22 * v }); break;
+      case 'crack': this.noise({ d: .06, f: 3600, q: .8, v: .6 * v }); for (let i = 0; i < (o.n || 6); i++) this.tone({ f: 620 + Math.random() * 700, f2: 340, d: .1 + Math.random() * .08, type: 'triangle', v: .16 * v, t: Math.random() * .16, verb: .25 }); this.tone({ f: 130, f2: 60, d: .2, v: .4 * v }); break;
+      case 'cheer': this.noise({ d: 2.2, f: 1100, f2: 1700, q: .6, v: .2 * v, a: .25, verb: .4 }); this.noise({ d: 1.6, f: 2500, q: 1.4, v: .07 * v, a: .4, t: .1 }); for (let i = 0; i < 9; i++) this.noise({ d: .04, f: 1500 + Math.random() * 900, q: 1.5, v: .1 * v, t: .2 + Math.random() * 1.3 }); break;
+      case 'fanfare': [[0, 0], [0, .14], [0, .28], [5, .42], [9, .62], [12, .82]].forEach(([n, t]) => { for (const k of [0, 4, 7]) this.tone({ f: NOTE(60 + n + k), d: t > .7 ? 1.2 : .18, type: 'sawtooth', v: .06 * v, t, filter: { f: 2600 }, verb: .4 }); this.tone({ f: NOTE(36 + n), d: .3, type: 'triangle', v: .2 * v, t }); }); break;
+      case 'boss': this.tone({ f: 58, f2: 42, d: 1.6, type: 'sawtooth', v: .3 * v, filter: { f: 500 }, verb: .5 }); this.tone({ f: 61, f2: 44, d: 1.6, type: 'sawtooth', v: .25 * v, filter: { f: 600 } }); break;
+      case 'whistle': this.tone({ f: 2350, d: .45, type: 'square', v: .06 * v, filter: { f: 5000 } }); this.tone({ f: 2420, d: .45, type: 'square', v: .05 * v, filter: { f: 5000 } }); break;
+      case 'glove': this.noise({ d: .09, f: 1300 * p, f2: 300, type: 'lowpass', v: .8 * v }); this.tone({ f: 150 * p, f2: 48, d: .2, v: .7 * v }); this.noise({ d: .18, f: 420, q: .8, v: .3 * v, verb: .3 }); break;
+      case 'wing': for (let i = 0; i < 4; i++) this.noise({ d: .07, f: 700 * p, q: 1.2, v: .16 * v, t: i * .075 }); break;
+      case 'quack': this.tone({ f: 330 * p, f2: 240 * p, d: .13, type: 'sawtooth', v: .1 * v, filter: { type: 'bandpass', f: 1100, q: 3 } }); break;
+      case 'engine': this.tone({ f: 70, f2: 190, d: .7, type: 'sawtooth', v: .16 * v, filter: { f: 900 } }); break;
       default: break;
     }
   }
@@ -165,15 +181,39 @@ const TRACKS = {
 };
 void D_MINOR;
 
+/* One theme per game, written as a short recipe: key, chord steps, groove, bass figure and melody.
+   Layers come in as the match heats up: drums and bass first, then chords stabs, arpeggio, melody, extra percussion. */
+const SCALE = { min: [0, 2, 3, 5, 7, 8, 10], maj: [0, 2, 4, 5, 7, 9, 11], dor: [0, 2, 3, 5, 7, 9, 10], phr: [0, 1, 4, 5, 7, 8, 10], mix: [0, 2, 4, 5, 7, 9, 10] };
+const KITS = {
+  drive: { k: 'k...k...k...k...', s: '....s.......s...', h: '..h...h...h...h.', o: '......o.......o.' }, half: { k: 'k.....k.........', s: '........s.......', h: 'h.h.h.h.h.h.h.hh' }, swing: { k: 'k.......k.k.....', s: '....s.......s...', h: 'h..hh..hh..hh..h' },
+  break: { k: 'k..k......k..k..', s: '....s..s....s..s', h: 'h.h.h.h.h.h.h.h.' }, taiko: { t: 't..t..t.t..t..t.', k: 'k.......k.......', s: '............s...', n: '....n.....n...nn' }, train: { k: 'k.k.k.k.k.k.k.k.', s: '..s...s...s...ss', h: 'hhhhhhhhhhhhhhhh' }, bhang: { t: 't..t..t.t..t..t.', n: '..n.nn.n..n.nn.n', k: 'k...k...k...k...', s: '....s.......s...' }, soft: { h: '..h...h...h...h.', t: 't.......t.......', n: '......n.......n.' },
+};
+const BASSES = { pulse: [0, , 7, , 0, , 7, 0, , 0, 7, , 0, , 7, 5], root: [0, , , 0, , , 7, , 0, , , , 5, , 7, ], run: [0, 0, 7, 0, 0, 7, 0, 7, 0, 0, 7, 0, 0, 7, 10, 7], walk: [0, , , , 4, , , , 7, , , , 5, , 4, ], jump: [0, , 12, , , 0, 12, , 0, , 12, , 7, , 10, ] };
+const THEMES = {
+  blade: ['min', 38, [0, 5, 3, 4], 138, 'taiko', 'run', [0, , 2, , 4, 3, 2, , 1, , 2, , 0, , , ]], slice: ['mix', 45, [0, 6, 3, 0], 128, 'bhang', 'jump', [4, , 4, 5, 4, , 2, , 3, , 2, 1, 0, , , ]], wingshot: ['dor', 40, [0, 3, 0, 4], 104, 'swing', 'root', [0, , , 2, , 4, , , 5, , 4, , 2, , , ]], sketch: ['maj', 43, [0, 3, 4, 0], 96, 'soft', 'walk', [2, , 4, , 5, , 4, , 2, , 1, , 0, , , ]], spray: ['min', 41, [0, 2, 5, 6], 112, 'break', 'jump', [0, , , 0, , 2, , 3, , 2, , 0, , , 6, ]],
+  glide: ['maj', 38, [0, 4, 5, 3], 100, 'half', 'root', [4, , , , 5, , 7, , 6, , , , 4, , , ]], wheel: ['min', 40, [0, 5, 2, 6], 146, 'drive', 'pulse', [0, , 0, , 2, , 4, , 4, , 3, , 2, , 1, ]], runner: ['dor', 45, [0, 3, 6, 4], 134, 'drive', 'run', [0, 2, 4, , 7, , 4, 2, 3, , 5, , 4, , , ]], hockey: ['min', 43, [0, 5, 0, 6], 130, 'break', 'pulse', [0, , , 4, , , 3, , 2, , , 0, , , 1, ]],
+  brawl: ['phr', 38, [0, 1, 0, 6], 126, 'break', 'jump', [0, 1, 2, , 1, , 0, , 4, , 2, , 1, , 0, ]], bowl: ['mix', 41, [0, 3, 0, 4], 108, 'swing', 'walk', [4, , 2, , 0, , 2, , 4, , 5, , 4, , , ]], darts: ['dor', 40, [0, 0, 3, 4], 98, 'swing', 'root', [0, , , 4, , , 3, , 2, , , , 0, , , ]], punch: ['min', 36, [0, 0, 5, 6], 116, 'train', 'pulse', [0, , , 0, 2, , 0, , 3, , 2, , 0, , , ]],
+};
+function buildTheme([sc, root, prog, bpm, kit, bass, mel]) {
+  const S = SCALE[sc], deg = (d) => { const o = Math.floor(d / 7), i = ((d % 7) + 7) % 7; return S[i] + o * 12; }, F = (a) => Array.from({ length: 16 }, (_, i) => (a[i] == null ? null : a[i]));
+  return { bpm, swing: kit === 'swing' ? .16 : 0, bars: 4, drums: KITS[kit], chords: prog.map((d) => [0, 2, 4, 6].map((k) => root + 12 + deg(d + k))), pad: .05, stab: true, bass: prog.map((d) => F(BASSES[bass]).map((x) => (x == null ? null : root - 12 + deg(d) + x))),
+    arp: { pattern: [0, 2, 1, 3, 2, 1, 3, 2], oct: 12, v: .036 }, lead: { notes: prog.flatMap((d, b) => F(mel).map((x) => (x == null || (b === 3 && x === 0) ? null : root + 36 + deg(d % 3 + x)))), every: 1, pluck: true, v: .055 }, layered: true };
+}
+for (const k in THEMES) TRACKS['g_' + k] = buildTheme(THEMES[k]);
+
 class Music {
   constructor(A) { this.A = A; this.c = A.ctx; this.track = null; this.name = null; this.step = 0; this.next = 0; this.timer = 0; this.start0 = 0; this.out = null; this.onStep = null; }
   get playing() { return !!this.track; }
+  /** the theme for a game: action/tension/chill calls inside that game then play its own theme */
+  game(id) { this.gameId = TRACKS['g_' + id] ? 'g_' + id : null; this.lv = this.want = .35; }
+  /** 0..1, how hot the action is; the arrangement grows and thins with it, smoothly */
+  heat(v) { this.want = Math.max(0, Math.min(1, v)); }
   get bpm() { return this.track ? this.track.bpm : 120; }
   get beatDur() { return 60 / this.bpm; }
   /** seconds since beat 0 of the current track, on the audio clock */
   songTime() { return this.track ? this.c.currentTime - this.start0 : 0; }
   play(name, { fade = .6, at = 0 } = {}) {
-    if (!this.c) return;
+    if (!this.c) return; if (this.gameId && ['action', 'tension', 'chill'].includes(name) && document.querySelector('#game.on')) name = this.gameId;
     if (this.name === name && this.track) return;
     this.stop(fade);
     const T = TRACKS[name]; if (!T) return;
@@ -204,13 +244,14 @@ class Music {
   playStep(T, i, bar, s, t) {
     const A = this.A, c = this.c, out = this.out; if (!out) return;
     const at = (fn) => fn(t);
-    const D = T.drums;
-    for (const k in D) if (D[k][i] && D[k][i] !== '.') at((t0) => this.drum(k, t0));
-    const bn = T.bass[bar][i]; if (bn != null) this.synth({ f: NOTE(bn), t, d: .22, type: 'sawtooth', v: .1, cut: 600, q: 4 });
+    const L0 = T.layered, D = T.drums; if (this.lv == null) this.lv = this.want = .5; if (i === 0) this.lv += (this.want - this.lv) * .6; const H = L0 ? this.lv : 1;
+    for (const k in D) if (D[k][i] && D[k][i] !== '.' && !(L0 && (k === 'h' || k === 'n') && H < .15)) at((t0) => this.drum(k, t0));
+    if (L0 && H > .75) { if (i % 2) this.drum('h', t); if (bar === 3 && i > 11) this.drum('s', t); if (i === 0 && bar === 0) this.drum('o', t); }
+    const bn = T.bass[bar][i]; if (bn != null) this.synth({ f: NOTE(bn), t, d: .22, type: 'sawtooth', v: .1, cut: 450 + H * 500, q: 4 });
     if (i === 0) for (const n of T.chords[bar]) this.synth({ f: NOTE(n + 12), t, d: 60 / T.bpm * 4 * .98, type: 'sawtooth', v: T.pad, cut: 1300, a: .25, detune: (Math.random() - .5) * 14, verb: .35 });
-    if (T.stab && (i === 6 || i === 14)) for (const n of T.chords[bar]) this.synth({ f: NOTE(n + 12), t, d: .12, type: 'square', v: .03, cut: 2200 });
-    if (T.arp && i % 2 === 0) { const ch = T.chords[bar], p = T.arp.pattern; const n = ch[p[(i / 2) % p.length] % ch.length] + T.arp.oct; this.synth({ f: NOTE(n), t, d: .14, type: 'square', v: T.arp.v, cut: 2600 }); }
-    if (T.lead) { const L = T.lead, idx = Math.floor(s / 1) % (L.notes.length * L.every); if (idx % L.every === 0) { const n = L.notes[(idx / L.every) % L.notes.length]; if (n != null) this.pluck(NOTE(n), t, L.v); } }
+    if (T.stab && H > .3 && (i === 6 || i === 14)) for (const n of T.chords[bar]) this.synth({ f: NOTE(n + 12), t, d: .12, type: 'square', v: .03, cut: 2200 });
+    if (T.arp && H > .5 && i % 2 === 0) { const ch = T.chords[bar], p = T.arp.pattern; const n = ch[p[(i / 2) % p.length] % ch.length] + T.arp.oct; this.synth({ f: NOTE(n), t, d: .14, type: 'square', v: T.arp.v, cut: 2600 }); }
+    if (T.lead && (!L0 || H > .22 && (H > .6 || bar % 2 === 0))) { const L = T.lead, idx = Math.floor(s / 1) % (L.notes.length * L.every); if (idx % L.every === 0) { const n = L.notes[(idx / L.every) % L.notes.length]; if (n != null) this.pluck(NOTE(n), t, L.v); } }
     void A; void c;
   }
   synth({ f, t, d, type, v, cut = 2000, q = 1, a = .005, detune = 0, verb = 0 }) {

@@ -1,169 +1,75 @@
-/* Sky Sketch.
-   Draw & Guess: one player draws on the TV by pointing (hold DRAW); everyone else picks the answer on
-   their phone from four. Faster correct guesses score more; the drawer earns for every correct guess.
-   Copy Cat: everyone traces the faint shape at once in their own ink; closest copy wins (recall + precision). */
-import { C, W, H, uiText, letter, drawMark, roundRect, arena, card } from '../tv/fx2d.js';
+/* Sky Sketch: draw with light on a glass wall above the city.
+   Draw & Guess: the artist picks one of three words and draws; the others type the answer (double points) or tap one
+   of four. Letters appear with time, and every drawing is played back at the end of the round.
+   Copy Cat: everyone traces the shape at the same time; the closest copy wins. */
+import { THREE, glowSprite } from '../tv/stage3d.js';
+import { V, mat, mesh, still, backdrop, canvasTex, glowOf } from '../tv/kit.js';
 import { shuffle, pick, clamp, rand } from '../core/util.js';
+import { EASY, MEDIUM, HARD, same } from './words.js';
 
-const WORDS = ['mango', 'kite', 'cricket bat', 'umbrella', 'elephant', 'peacock', 'diya', 'train', 'samosa', 'tea cup', 'coconut tree', 'bicycle', 'scooter', 'auto rickshaw', 'moon', 'rainbow', 'fish', 'house', 'car', 'aeroplane', 'ship', 'guitar', 'drum', 'flute', 'glasses', 'watch', 'phone', 'chair', 'bed', 'clock', 'key', 'book', 'pencil', 'apple', 'banana', 'ice cream', 'birthday cake', 'balloon', 'football', 'tennis racket', 'snake', 'cat', 'dog', 'cow', 'lion', 'tiger', 'monkey', 'rabbit', 'butterfly', 'spider', 'tree', 'flower', 'mountain', 'river', 'beach', 'sun', 'cloud', 'rain', 'star', 'rocket', 'robot', 'crown', 'sword', 'shield', 'castle', 'bridge', 'lighthouse', 'tent', 'campfire', 'snowman', 'egg', 'pizza', 'burger', 'noodles', 'cup of chai', 'pressure cooker', 'ceiling fan', 'television', 'laptop', 'headphones', 'camera', 'shoe', 'sock', 'hat', 'saree', 'bangle', 'ring', 'necklace', 'mirror', 'toothbrush', 'bucket', 'ladder', 'hammer', 'scissors', 'magnet', 'anchor', 'parachute', 'helicopter', 'bus', 'tractor', 'temple bell', 'kettle', 'spoon', 'bottle', 'candle', 'gift box', 'heart', 'eye', 'hand', 'tooth', 'skeleton', 'ghost', 'dragon', 'unicorn', 'cactus', 'palm tree', 'island', 'volcano', 'whale', 'octopus', 'turtle', 'owl', 'duck', 'pig', 'horse', 'camel', 'giraffe', 'zebra', 'penguin', 'bee', 'ant', 'snail'];
-const PALETTE = ['#111111', '#e4007c', '#1c2fa8', '#12a150', '#e8341c', '#ffb000'];
-const PAGE = { x: 210, y: 140, w: 1500, h: 860 };
-
-/* Copy Cat shapes, in page units 0..1 */
-function shapePts(name) {
-  const P = [];
-  const ring = (cx, cy, r, n = 64, a0 = -Math.PI / 2) => { for (let i = 0; i <= n; i++) { const a = a0 + i / n * Math.PI * 2; P.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r * 1.6]); } };
-  const poly = (pts) => { for (let i = 0; i < pts.length - 1; i++) { const [a, b] = [pts[i], pts[i + 1]]; const n = Math.ceil(Math.hypot(b[0] - a[0], (b[1] - a[1]) / 1.6) * 90); for (let k = 0; k < n; k++) P.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } P.push(pts[pts.length - 1]); };
-  switch (name) {
-    case 'star': { const s = []; for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .12 : .28; s.push([.5 + Math.cos(a) * r, .5 + Math.sin(a) * r * 1.6]); } poly(s); break; }
-    case 'house': poly([[.3, .85], [.3, .45], [.5, .2], [.7, .45], [.7, .85], [.3, .85]]); poly([[.45, .85], [.45, .62], [.55, .62], [.55, .85]]); break;
-    case 'heart': { for (let i = 0; i <= 80; i++) { const t = i / 80 * Math.PI * 2; const x = 16 * Math.pow(Math.sin(t), 3), y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t); P.push([.5 + x / 60, .48 - y / 38]); } break; }
-    case 'spiral': { for (let i = 0; i <= 140; i++) { const t = i / 140 * Math.PI * 5, r = .03 + t / (Math.PI * 5) * .26; P.push([.5 + Math.cos(t) * r, .5 + Math.sin(t) * r * 1.6]); } break; }
-    case 'fish': { for (let i = 0; i <= 60; i++) { const t = i / 60 * Math.PI * 2; P.push([.45 + Math.cos(t) * .2, .5 + Math.sin(t) * .14 * 1.3]); } poly([[.65, .5], [.82, .36], [.82, .64], [.65, .5]]); break; }
-    case 'bolt': poly([[.55, .15], [.38, .52], [.5, .52], [.42, .88], [.64, .44], [.52, .44], [.6, .15], [.55, .15]]); break;
-    case 'moon': { for (let i = 0; i <= 50; i++) { const a = Math.PI * .3 + i / 50 * Math.PI * 1.4; P.push([.5 + Math.cos(a) * .25, .5 + Math.sin(a) * .25 * 1.6]); } for (let i = 0; i <= 40; i++) { const a = Math.PI * 1.65 - i / 40 * Math.PI * 1.3; P.push([.56 + Math.cos(a) * .17, .5 + Math.sin(a) * .2 * 1.6]); } break; }
-    default: ring(.5, .5, .25);
-  }
-  return P.map(([x, y]) => [PAGE.x + x * PAGE.w, PAGE.y + y * PAGE.h * .62 + PAGE.h * .19]);
+const PALETTE = ['#ffffff', '#ff4d8d', '#ffb020', '#3ddc97', '#3fb6ff', '#ff5a3c'];
+const BX = 8.1, BY0 = -3.72, BY1 = 3.75; // the glass, in world units
+function shape(name) {
+  const P = [], line = (pts) => { for (let i = 0; i < pts.length - 1; i++) { const [a, b] = [pts[i], pts[i + 1]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 60); for (let k = 0; k <= n; k++) P.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } P.push(null); }, arc = (x, y, rx, ry, a0 = 0, a1 = 6.2832) => { const n = Math.ceil(Math.abs(a1 - a0) * 26); for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; P.push([x + Math.cos(a) * rx, y + Math.sin(a) * ry]); } P.push(null); };
+  ({ // x -1.6..1.6, y -1..1, up is +
+    circle: () => arc(0, 0, .8, .8), star: () => line(Array.from({ length: 11 }, (_, i) => { const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .4 : .95; return [Math.cos(a) * r, Math.sin(a) * r]; })), house: () => { line([[-.7, -.9], [-.7, .1], [0, .85], [.7, .1], [.7, -.9], [-.7, -.9]]); line([[-.18, -.9], [-.18, -.3], [.2, -.3], [.2, -.9]]); }, heart: () => { for (let i = 0; i <= 90; i++) { const t = i / 90 * 6.2832; P.push([Math.pow(Math.sin(t), 3) * .95, (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 17]); } P.push(null); }, spiral: () => { for (let i = 0; i <= 170; i++) { const t = i / 170 * 15.7, r = .06 + t / 15.7 * .85; P.push([Math.cos(t) * r, Math.sin(t) * r]); } P.push(null); }, fish: () => { arc(-.15, 0, .85, .5); line([[.66, 0], [1.25, .5], [1.25, -.5], [.66, 0]]); arc(-.62, .14, .07, .07); }, bolt: () => line([[.25, .95], [-.45, -.05], [.05, -.05], [-.2, -.95], [.6, .2], [.1, .2], [.5, .95], [.25, .95]]), moon: () => { arc(0, 0, .85, .85, .7, 5.58); arc(.36, 0, .62, .62, 5.25, 1.03 - 0); }, crown: () => { line([[-.9, -.6], [-1, .5], [-.5, 0], [0, .75], [.5, 0], [1, .5], [.9, -.6], [-.9, -.6]]); line([[-.88, -.35], [.88, -.35]]); }, cat: () => { arc(0, -.1, .72, .66, 2.2, 7.22); line([[-.42, .43], [-.6, .95], [-.15, .55]]); line([[.42, .43], [.6, .95], [.15, .55]]); arc(-.26, .02, .07, .1); arc(.26, .02, .07, .1); line([[-.12, -.3], [0, -.4], [.12, -.3]]); }, butterfly: () => { for (const s of [-1, 1]) { arc(s * .55, .38, .5, .45); arc(s * .45, -.42, .38, .36); } line([[0, .7], [0, -.75]]); line([[0, .7], [-.22, .95]]); line([[0, .7], [.22, .95]]); }, rocket: () => { line([[-.28, -.55], [-.28, .3], [0, .95], [.28, .3], [.28, -.55], [-.28, -.55]]); line([[-.28, -.1], [-.65, -.7], [-.28, -.55]]); line([[.28, -.1], [.65, -.7], [.28, -.55]]); arc(0, .2, .12, .12); } })[name]();
+  return P.map((q) => q && [q[0] * 3.5, q[1] * 3.35 + (BY0 + BY1) / 2]);
 }
-const SHAPES = ['star', 'house', 'heart', 'spiral', 'fish', 'bolt', 'moon', 'circle'];
 
 export default async function create(ctx) {
-  const cv = ctx.canvas2d(), ps = ctx.players, A = ctx.audio, D = ctx.D;
-  const copy = ctx.mode === 'copy';
-  const S = new Map(ps.map((p) => [p, { score: 0, strokes: [], cur: null, color: copy ? p.color.hex : '#111111', ci: 0, guessed: false, right: 0 }]));
-  ctx.hud.players(ps, { digits: 4 });
-  let phase = 'intro', drawer = null, word = '', choices = [], roundT = 0, round = 0, order = [], template = null, timeLeft = 0;
-  const ROUND_TIME = copy ? Math.round(22 / D) : Math.round(70 / D);
-  const rounds = copy ? 5 : ps.length * (ps.length <= 3 ? 2 : 1);
-  const bag = shuffle(WORDS);
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, copy = ctx.mode === 'copy', st = ctx.stage3d({ fov: 40, bg: 0x0b1428, fogFar: 0, hdr: 'night' }), { scene, camera } = st; const eye = V(0, 0, 13.4); camera.position.copy(eye); camera.lookAt(0, 0, 0);
+  { // the city at night, out of focus, and a thick sheet of glass in a steel frame
+    const L = []; for (let i = 0; i < 150; i++) L.push([rand(0, 1280), 330 + Math.pow(Math.random(), 1.4) * 330, rand(4, 19), pick(['#ffc67a', '#ff9a5a', '#fff0d0', '#6fd0ff', '#ff6a5a']), rand(.08, .42)]); const b = backdrop(st, (c, w, h) => { const q = c.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#050a18'); q.addColorStop(.42, '#12284a'); q.addColorStop(.56, '#3b4a63'); q.addColorStop(1, '#070a12'); c.fillStyle = q; c.fillRect(0, 0, w, h); for (let i = 0; i < 70; i++) { const x = rand(-20, w), k = rand(60, 290); c.fillStyle = pick(['#0a1222', '#0d182c', '#101f38']); c.fillRect(x, h * .78 - k, rand(26, 80), k + 300); } }, { blur: 9, lights: L, z: -34 }); b.scale.set(1.16, 1.16, 1);
+    const f = still(new THREE.Group()), steel = mat(0x3b4454, .28, .95), W = BX * 2 + .3, H = BY1 - BY0 + .3, cy = (BY0 + BY1) / 2; for (const [w, h, x, y] of [[W + .2, .14, 0, BY1 + .15], [W + .2, .14, 0, BY0 - .15], [.14, H, -BX - .15, cy], [.14, H, BX + .15, cy]]) mesh(new THREE.BoxGeometry(w, h, .3), steel, x, y, 0, f, false); const g = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: canvasTex(512, 256, (c) => { c.fillStyle = 'rgba(8,16,32,.52)'; c.fillRect(0, 0, 512, 256); const q = c.createLinearGradient(0, 0, 512, 256); q.addColorStop(.1, 'rgba(255,255,255,0)'); q.addColorStop(.2, 'rgba(255,255,255,.07)'); q.addColorStop(.3, 'rgba(255,255,255,.015)'); q.addColorStop(.34, 'rgba(255,255,255,.05)'); q.addColorStop(.4, 'rgba(255,255,255,0)'); c.fillStyle = q; c.fillRect(0, 0, 512, 256); }) })); g.position.set(0, cy, -.06); f.add(g); for (const [x, y] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) mesh(new THREE.CylinderGeometry(.1, .1, .4, 18), steel, x * (BX - .1), cy + y * (H / 2 - .3), 0, f, false).rotation.x = Math.PI / 2; scene.add(f); }
 
-  const page = document.createElement('canvas'); page.width = W; page.height = H; paintPage(page.getContext('2d'));
-
-  const drawLayout = (hint) => ({ kind: 'draw', hint, touch: { mode: 'draw', drawBtn: 'draw', label: 'Draw with your finger', hint },  buttons: [{ id: 'draw', label: 'DRAW', sub: 'hold to paint' }], palette: copy ? null : PALETTE, color: 0, tools: [{ id: 'undo', label: 'Undo', icon: 'undo' }, { id: 'clear', label: 'Clear', icon: 'trash' }] });
-
-  async function nextRound() {
-    round++;
-    if (round > rounds) return end();
-    for (const s of S.values()) { s.strokes = []; s.cur = null; s.guessed = false; }
-    if (copy) {
-      const name = SHAPES[(round - 1) % SHAPES.length]; template = shapePts(name);
-      ctx.layout(null, drawLayout('Trace the shape on the TV. Hold DRAW to paint.'));
-      ctx.hud.banner(`Shape ${round} of ${rounds}`, { sub: 'Trace it as closely as you can', ms: 1600 });
-      await ctx.wait(1.8);
-    } else {
-      drawer = ps[(round - 1) % ps.length];
-      word = bag.pop() || pick(WORDS);
-      const decoys = shuffle(WORDS.filter((w) => w !== word)).slice(0, 3);
-      choices = shuffle([word, ...decoys]);
-      ctx.layout(drawer, drawLayout(`Draw: ${word.toUpperCase()}`));
-      for (const p of ps) if (p !== drawer) ctx.layout(p, { kind: 'choices', hint: `${drawer.name} is drawing. What is it?`, choices: choices.map((c) => c[0].toUpperCase() + c.slice(1)), noCenter: true });
-      ctx.hud.active(drawer);
-      ctx.hud.banner(`${drawer.name} draws`, { sub: 'Everyone else: guess on your phone', ms: 1800 });
-      A.sfx('bell');
-      await ctx.wait(2);
-    }
-    phase = 'draw'; timeLeft = ROUND_TIME; roundT = 0;
-    ctx.hud.prompt(copy ? 'Hold DRAW and trace the shape' : `${drawer.name}: hold DRAW and paint`);
+  /* a stroke of light: hot core, coloured halo, grown point by point */
+  const N = 700; function stroke(hex, w = .085, z = 0) {
+    const c = new THREE.Color(hex), pos = new Float32Array(N * 15), col = new Float32Array(N * 20), idx = [], g = new THREE.BufferGeometry(); for (let i = 0; i < N - 1; i++) for (let k = 0; k < 4; k++) { const a = i * 5 + k; idx.push(a, a + 1, a + 5, a + 1, a + 6, a + 5); } g.setIndex(idx); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 4)); g.setDrawRange(0, 0); const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); m.frustumCulled = false; m.position.z = z; scene.add(m); const dot = glowSprite(hex, .5, .9); dot.position.z = z; scene.add(dot);
+    const s = { m, dot, hex, pts: [], n: 0, put(i) { const q = s.pts[i], a = s.pts[Math.max(0, i - 1)], b = s.pts[Math.min(s.pts.length - 1, i + 1)]; let dx = b[0] - a[0], dy = b[1] - a[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; [-3.6, -1, 0, 1, 3.6].forEach((o, k) => { const j = i * 5 + k; pos[j * 3] = q[0] - dy * o * w; pos[j * 3 + 1] = q[1] + dx * o * w; pos[j * 3 + 2] = 0; const hot = k === 2 ? .82 : 0, al = [0, .92, 1, .92, 0][k]; col.set([c.r + (1 - c.r) * hot, c.g + (1 - c.g) * hot, c.b + (1 - c.b) * hot, al], j * 4); }); },
+      add(x, y) { if (s.pts.length >= N) return; const l = s.pts[s.pts.length - 1]; if (l && Math.hypot(l[0] - x, l[1] - y) < .07) return; s.pts.push([x, y]); const i = s.pts.length - 1; if (i) s.put(i - 1); s.put(i); s.dot.position.set(x, y, z); s.show(s.pts.length); }, show(n) { g.setDrawRange(0, Math.max(0, n - 1) * 24); g.attributes.position.needsUpdate = g.attributes.color.needsUpdate = true; const q = s.pts[Math.min(n, s.pts.length) - 1]; dot.visible = !!q && n > 0; if (q) dot.position.set(q[0], q[1], z); }, del() { scene.remove(m, dot); g.dispose(); m.material.dispose(); } }; return s;
   }
+  const S = new Map(ps.map((p) => [p, { score: 0, strokes: [], cur: null, hex: copy ? '#' + glowOf(p).getHexString() : '#ffffff', x: 0, y: 0, got: 0, right: 0, live: 0 }])); ctx.hud.players(ps, { digits: 4 });
+  const wipe = (s) => { s.strokes.forEach((k) => k.del()); s.strokes = []; s.cur = null; };
+  let phase = 'intro', drawer = null, word = '', opts = [], left = 0, round = 0, tpl = null, ghost = [], play = null, offered = null, timerOn = 0; const TIME = copy ? Math.round(24 / Math.sqrt(D)) : Math.round(75 / Math.sqrt(D)), rounds = copy ? 5 : ps.length * (ps.length <= 3 ? 2 : 1), order = shuffle(ps), names = [...shuffle(['circle', 'star', 'house', 'heart', 'moon', 'bolt']).slice(0, 2), ...shuffle(['fish', 'spiral', 'crown']).slice(0, 2), pick(['cat', 'butterfly', 'rocket'])], used = new Set();
+  const hint = ctx.hud.el.appendChild(Object.assign(document.createElement('div'), { className: 'letters' }));
+  const drawL = (h) => ({ kind: 'draw', hint: h, keepTell: true, touch: { mode: 'draw', drawBtn: 'draw', label: 'Draw with your finger', hint: h }, buttons: [{ id: 'draw', label: 'DRAW', sub: 'hold and move the phone' }], palette: copy ? null : PALETTE, color: 0, tools: [{ id: 'undo', label: 'Undo', icon: 'undo' }, { id: 'clear', label: 'Clear', icon: 'trash' }] }), cap = (w) => w[0].toUpperCase() + w.slice(1);
+  (async () => { ctx.hud.banner(copy ? 'Copy Cat' : 'Draw & Guess', { sub: copy ? 'Everyone traces at once. The last shape counts double.' : 'Type the answer for double points', ms: 2200 }); A.music.play('chill'); await ctx.wait(2.4); next(); })();
 
-  async function endRound() {
-    if (phase !== 'draw') return; phase = 'reveal'; ctx.hud.prompt(null); ctx.hud.timer(null);
-    for (const s of S.values()) s.cur = null;
-    if (copy) {
-      const res = ps.map((p) => ({ p, sc: similarity(S.get(p).strokes, template) })).sort((a, b) => b.sc - a.sc);
-      for (const r of res) { S.get(r.p).score += r.sc; ctx.hud.score(r.p, S.get(r.p).score); }
-      ctx.hud.banner(res[0].sc > 0 ? `${res[0].p.name} +${res[0].sc}` : 'Nobody drew it', { sub: res.map((r) => `${r.p.name} ${r.sc}`).join(' · '), ms: 2600 });
-      A.sfx('win');
-    } else {
-      ctx.set(null, { reveal: { right: choices.indexOf(word) } });
-      const n = ps.filter((p) => p !== drawer && S.get(p).guessed && S.get(p).right).length;
-      ctx.hud.banner(word[0].toUpperCase() + word.slice(1), { sub: n ? `${n} guessed it · ${drawer.name} +${n * 25}` : 'Nobody guessed it', ms: 2600 });
-      A.sfx(n ? 'win' : 'lose');
-    }
-    await ctx.wait(3);
-    nextRound();
+  async function next() {
+    round++; if (round > rounds) return end(); for (const s of S.values()) { wipe(s); s.got = 0; s.right = 0; s.live = 0; } ghost.forEach((g) => g.del()); ghost = []; hint.textContent = ''; ctx.heat(round / rounds);
+    if (copy) { tpl = shape(names[round - 1]); let k = null; for (const q of tpl) { if (!q) { k = null; continue; } if (!k) { k = stroke('#7f8fb4', .05, -.03); k.dot.visible = false; ghost.push(k); } k.add(q[0], q[1]); k.dot.visible = false; } tpl = tpl.filter(Boolean); ctx.layout(null, drawL('Point at the line, hold DRAW and trace it')); ctx.hud.banner(round === rounds ? 'Last shape: double points' : `Shape ${round} of ${rounds}`, { ms: 1200 }); await ctx.wait(1.3); }
+    else {
+      drawer = order[(round - 1) % order.length]; ctx.hud.active(drawer); const w = [EASY, MEDIUM, HARD].map((l) => { let x; do x = pick(l); while (used.has(x)); return x; }); offered = w; ctx.layout(drawer, { kind: 'choices', hint: 'Pick what to draw', choices: w.map((x, i) => `${cap(x)}  ·  ${['easy', 'medium +25', 'hard +50'][i]}`), noCenter: true }); for (const p of ps) if (p !== drawer) ctx.layout(p, { kind: 'watch', text: `${drawer.name} is picking a word`, sub: 'Get ready to type your guess', cheer: true }); ctx.hud.banner(`${drawer.name} draws`, { sub: 'Everyone else guesses on the phone', ms: 1500 }); A.sfx('bell'); phase = 'pick'; timerOn = 9; return;
+    } go();
   }
-
-  function end() {
-    phase = 'over'; ctx.hud.prompt(null);
-    const ranking = ps.map((p) => ({ p, score: S.get(p).score, line: copy ? `${S.get(p).score} accuracy points` : `${S.get(p).score} points`, best: ctx.best(p, S.get(p).score) })).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
+  function choose(i) { if (phase !== 'pick') return; word = offered[i]; S.lvl = i; used.add(word); const pool = [EASY, MEDIUM, HARD][i]; opts = shuffle([word, ...shuffle(pool.filter((w) => w !== word && !same(w, word))).slice(0, 3)]); ctx.layout(drawer, drawL(`Draw: ${word.toUpperCase()}`)); for (const p of ps) if (p !== drawer) ctx.layout(p, { kind: 'choices', type: true, hint: `What is ${drawer.name} drawing?`, choices: opts.map(cap), noCenter: true }); go(); }
+  function go() { phase = 'draw'; left = TIME; A.music.play(copy ? 'action' : 'tension'); if (!copy) letters(); }
+  function letters() { const k = 1 - left / TIME, open = k > .82 ? .5 : k > .6 ? .3 : k > .4 ? .15 : 0; const n = [...word].filter((c) => c !== ' ').length, show = Math.floor(n * open); let i = 0; const t = [...word].map((c) => (c === ' ' ? '\u2003' : (((i++) * 7 + word.length) % n) < show ? c.toUpperCase() : '_')).join(' '); if (hint.textContent !== t) hint.textContent = t; }
+  function add(p, v) { const s = S.get(p); s.score += v; ctx.hud.score(p, s.score); }
+  function similarity(s, ease) { const pts = s.strokes.flatMap((k) => k.pts); if (pts.length < 6) return 0; const R = .26 * ease, near = (a, b, r) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 < r * r; let rec = 0, n = 0, pre = 0, m = 0; for (let i = 0; i < tpl.length; i += 3) { n++; if (pts.some((q) => near(tpl[i], q, R))) rec++; } const step = Math.max(1, pts.length / 160 | 0); for (let i = 0; i < pts.length; i += step) { m++; if (tpl.some((q) => near(pts[i], q, R * 1.15))) pre++; } rec /= n; pre /= m; return Math.round(100 * (rec * .65 + pre * .35) * (rec > .15 ? 1 : .3)); }
+  function correct(p, typed) { const s = S.get(p); if (phase !== 'draw' || s.got) return; s.got = 1; s.right = 1; const v = Math.round(clamp(80 * (left / TIME) + 30, 30, 110)) * (typed ? 2 : 1); add(p, v); add(drawer, 25 + [0, 10, 20][S.lvl]); ctx.hud.status(p, 'Got it', 'good'); A.sfx('coin'); ctx.buzz(p, 'big'); ctx.buzz(drawer, 'hit'); ctx.tell(drawer, `${p.name} got it!`, 'good', 1400); const i = ps.indexOf(p); if (typed && left > TIME * .7) ctx.perfect(p, `${p.name}: quick! +${v}`, .5, .3); else ctx.pop((i + 1) / (ps.length + 1), .2, `${p.name} +${v}`, { size: 1.1, color: p.color.hex }); ctx.layout(p, { kind: 'watch', text: `Yes! ${cap(word)}`, sub: `+${v} points. Keep it a secret.`, cheer: true }); if (ps.every((q) => q === drawer || S.get(q).got)) finishRound(); }
+  async function finishRound() {
+    if (phase !== 'draw') return; phase = 'reveal'; ctx.hud.timer(null); A.music.play('chill'); for (const s of S.values()) s.cur = null;
+    if (copy) { const x2 = round === rounds ? 2 : 1, res = ps.map((p) => [p, similarity(S.get(p), ctx.ease(p))]).sort((a, b) => b[1] - a[1]); for (const [p, v] of res) { add(p, v * x2); ctx.hud.status(p, `${v}%`, v > 70 ? 'good' : ''); ctx.tell(p, `${v}% match`, v > 70 ? 'good' : 'on', 2200); } A.sfx(res[0][1] > 60 ? 'win' : 'miss'); if (res[0][1] >= 88) ctx.perfect(res[0][0], `${res[0][0].name}: ${res[0][1]}% match`, .5, .3); else ctx.pop(.5, .3, res[0][1] ? `${res[0][0].name} ${res[0][1]}%` : 'Nobody traced it', { size: 1.4 }); }
+    else { ctx.set(null, { reveal: { right: opts.indexOf(word) } }); hint.textContent = cap(word); const n = ps.filter((p) => S.get(p).right).length; if (S.lvl && n) add(drawer, 25 * S.lvl); A.sfx(n ? 'win' : 'lose'); ctx.pop(.5, .3, n ? `${n} of ${ps.length - 1} guessed it` : 'Nobody guessed it', { size: 1.2 }); }
+    play = { t: 0, len: copy ? 2.6 : 3.4 }; await ctx.wait(play.len + 1); play = null; for (const p of ps) ctx.hud.status(p, ''); for (const s of S.values()) s.strokes.forEach((k) => k.show(k.pts.length)); next();
   }
-
-  (async () => { ctx.hud.banner(copy ? 'Copy Cat' : 'Draw & Guess', { sub: copy ? 'Everyone traces at once' : 'Take turns drawing', ms: 2000 }); A.music.play('chill'); await ctx.wait(2.2); nextRound(); })();
-
-  function canDraw(p) { return phase === 'draw' && (copy || p === drawer); }
-  function similarity(strokes, tpl) {
-    const pts = strokes.flat(); if (pts.length < 4) return 0;
-    const R = 34; let rec = 0; for (let i = 0; i < tpl.length; i += 2) { const [tx, ty] = tpl[i]; if (pts.some(([x, y]) => (x - tx) * (x - tx) + (y - ty) * (y - ty) < R * R)) rec++; }
-    rec /= Math.ceil(tpl.length / 2);
-    let pre = 0; const step = Math.max(1, Math.floor(pts.length / 200)), n = Math.ceil(pts.length / step);
-    for (let i = 0; i < pts.length; i += step) { const [x, y] = pts[i]; if (tpl.some(([tx, ty]) => (x - tx) * (x - tx) + (y - ty) * (y - ty) < R * R * 1.4)) pre++; }
-    pre /= n;
-    return Math.round(100 * (rec * .65 + pre * .35) * (rec > .15 ? 1 : .3));
-  }
-  function aim(p) { const [x, y] = p.m.screen(); return [PAGE.x + clamp(x, 0, 1) * PAGE.w, PAGE.y + clamp(y, 0, 1) * PAGE.h]; }
-
-  function paintPage(g) {
-    arena(g, '#1a2450');
-    card(g, PAGE.x, PAGE.y, PAGE.w, PAGE.h, { fill: '#f3f2ee', r: 18, shadow: .6 });
-    g.strokeStyle = 'rgba(28,47,168,.12)'; g.lineWidth = 2; for (let y = PAGE.y + 60; y < PAGE.y + PAGE.h; y += 60) { g.beginPath(); g.moveTo(PAGE.x + 10, y); g.lineTo(PAGE.x + PAGE.w - 10, y); g.stroke(); }
-    g.strokeStyle = 'rgba(228,0,124,.35)'; g.beginPath(); g.moveTo(PAGE.x + 110, PAGE.y); g.lineTo(PAGE.x + 110, PAGE.y + PAGE.h); g.stroke();
-    // spiral binding
-    for (let x = PAGE.x + 60; x < PAGE.x + PAGE.w; x += 70) { g.beginPath(); g.ellipse(x, PAGE.y, 12, 22, 0, 0, Math.PI * 2); g.lineWidth = 6; g.strokeStyle = C.ink; g.stroke(); }
-  }
-  function drawStroke(g, pts, color, w = 14) {
-    if (pts.length < 2) { if (pts.length === 1) { g.fillStyle = color; g.beginPath(); g.arc(pts[0][0], pts[0][1], w / 2, 0, Math.PI * 2); g.fill(); } return; }
-    g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length - 1; i++) { const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2; g.quadraticCurveTo(pts[i][0], pts[i][1], mx, my); }
-    const l = pts[pts.length - 1]; g.lineTo(l[0], l[1]); g.stroke();
-  }
+  function end() { phase = 'over'; hint.remove(); A.music.stop(.8); ctx.finish({ ranking: ps.map((p) => { const v = S.get(p).score; return { p, score: v, line: copy ? `${Math.round(v / (rounds + 1))}% average match` : `${v} points`, best: ctx.best(p, v) }; }).sort((a, b) => b.score - a.score) }); }
+  const can = (p) => phase === 'draw' && (copy || p === drawer);
 
   return {
     update(dt) {
-      const g = cv.begin(dt); g.drawImage(page, 0, 0);
-      if (phase === 'draw') {
-        timeLeft -= dt; roundT += dt; ctx.hud.timer(timeLeft);
-        if (timeLeft <= 0) endRound();
-        if (!copy && ps.filter((p) => p !== drawer).every((p) => S.get(p).guessed)) endRound();
-      }
-      if (copy && template) { g.setLineDash([4, 16]); g.lineCap = 'round'; g.lineWidth = 12; g.strokeStyle = 'rgba(17,17,17,.28)'; g.beginPath(); template.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); g.setLineDash([]); }
-      for (const p of ps) {
-        const s = S.get(p);
-        if (s.cur && canDraw(p)) { const [x, y] = aim(p); const l = s.cur.pts[s.cur.pts.length - 1]; if (!l || Math.hypot(l[0] - x, l[1] - y) > 4) s.cur.pts.push([x, y]); }
-        for (const st of s.strokes) drawStroke(g, st.pts, st.color, copy ? 12 : 14);
-      }
-      for (const p of ps) {
-        if (!p.connected || !(canDraw(p))) continue; const [x, y] = aim(p);
-        const s = S.get(p); g.save(); g.globalAlpha = s.cur ? 1 : .85; drawMark(g, p.color, x, y, s.cur ? 14 : 18, { ring: !s.cur }); g.restore();
-      }
-      if (!copy && drawer && phase === 'draw') uiText(g, `${drawer.name} is drawing`, PAGE.x + PAGE.w - 20, PAGE.y + PAGE.h - 34, { size: 28, color: '#6b5a40', align: 'right' });
-      cv.end(dt);
+      if (phase === 'pick') { timerOn -= dt; ctx.hud.timer(timerOn); if (timerOn <= 0) choose(0); }
+      if (phase === 'draw') { left -= dt; ctx.hud.timer(left); if (!copy) letters(); if (left <= 0) finishRound(); }
+      for (const p of ps) { const s = S.get(p), [ux, uy] = p.m.screen(false), q = st.at(ux, uy, 0), k = Math.min(1, dt * 24); s.x += (clamp(q.x, -BX, BX) - s.x) * k; s.y += (clamp(q.y, BY0, BY1) - s.y) * k; const on = can(p) && p.connected; if (s.cur && on) { s.cur.add(s.x, s.y); if (Math.random() < .3) st.particles.burst(V(s.x, s.y, .1), { n: 1, colors: [s.cur.hex], speed: 1.4, life: .5, gravity: -3 }); } const [sx, sy] = st.project(V(s.x, s.y, 0)); ctx.cursor(p, sx, sy, { size: s.cur ? .6 : .9, ring: !s.cur, dim: !on, hot: !!s.cur }); }
+      if (play) { play.t += dt; const k = clamp(play.t / play.len, 0, 1); for (const s of S.values()) { const tot = s.strokes.reduce((a, q) => a + q.pts.length, 0); let n = Math.floor(tot * Math.min(1, k * 1.25)); for (const q of s.strokes) { q.show(Math.min(q.pts.length, Math.max(0, n))); n -= q.pts.length; } } const a = Math.sin(k * Math.PI) * .5; camera.position.set(Math.sin(a) * 13.4, 1 * Math.sin(k * 3.14), Math.cos(a) * 13.4 - Math.sin(k * 3.14) * 1.4); camera.lookAt(0, 0, 0); } else { camera.position.lerp(eye, Math.min(1, dt * 5)); camera.lookAt(0, 0, 0); }
+      st.render(dt);
     },
-    onButton(p, id, down) {
-      if (id !== 'draw' || !canDraw(p)) return; const s = S.get(p);
-      if (down) { s.cur = { color: s.color, pts: [aim(p)] }; s.strokes.push(s.cur); }
-      else s.cur = null;
-    },
-    onEvent(p, ev) {
-      const s = S.get(p); if (!canDraw(p)) return;
-      if (ev.e === 'color') { s.ci = clamp(ev.i | 0, 0, PALETTE.length - 1); s.color = PALETTE[s.ci]; if (s.cur) { s.cur = { color: s.color, pts: [aim(p)] }; s.strokes.push(s.cur); } }
-      if (ev.e === 'tool' && ev.id === 'undo') { s.strokes.pop(); s.cur = null; A.sfx('back'); }
-      if (ev.e === 'tool' && ev.id === 'clear') { s.strokes = []; s.cur = null; A.sfx('whoosh'); }
-    },
-    onChoice(p, i) {
-      if (copy || phase !== 'draw' || p === drawer) return; const s = S.get(p); if (s.guessed) return;
-      s.guessed = true; s.right = choices[i] === word;
-      if (s.right) {
-        const pts = Math.round(clamp(100 * (timeLeft / ROUND_TIME) + 30, 30, 120)); s.score += pts; ctx.hud.score(p, s.score);
-        const ds = S.get(drawer); ds.score += 25; ctx.hud.score(drawer, ds.score);
-        ctx.hud.status(p, 'Got it!', 'good'); A.sfx('coin'); ctx.buzz(p, [20, 40, 20]);
-        cv.pop(PAGE.x + PAGE.w / 2, PAGE.y + 80, `${p.name} got it!`, { size: 52, color: p.color.hex, shadow: C.ink });
-      } else { ctx.hud.status(p, 'Wrong', 'bad'); A.sfx('miss'); ctx.buzz(p, 120); }
-      setTimeout(() => ctx.hud.status(p, ''), 2500);
-    },
-    destroy() {},
+    onButton(p, id, down) { if (id !== 'draw' || !can(p)) return; const s = S.get(p); if (down) { const [ux, uy] = p.m.screen(false), q = st.at(ux, uy, 0); s.x = clamp(q.x, -BX, BX); s.y = clamp(q.y, BY0, BY1); s.cur = stroke(s.hex, copy ? .07 : .085, s.strokes.length * .035 + ps.indexOf(p) * .05); s.strokes.push(s.cur); s.cur.add(s.x, s.y); ctx.buzz(p, 'tap'); } else s.cur = null; },
+    onEvent(p, ev) { const s = S.get(p);
+      if (ev.e === 'type' && phase === 'draw' && !copy && p !== drawer && !s.got) { const k = same(String(ev.text || ''), word); if (k === 2) correct(p, true); else { A.sfx('miss', { vol: .4 }); ctx.tell(p, k ? 'So close!' : 'Not that. Try again', k ? 'now' : 'bad', 1300); ctx.buzz(p, 'bad'); ctx.pop(rand(.2, .8), .2, k ? `${p.name} is close!` : String(ev.text).slice(0, 18), { size: .7, color: k ? '#ffd23f' : '#c9d1ee' }); } return; }
+      if (!can(p)) return; if (ev.e === 'color') { s.hex = PALETTE[clamp(ev.i | 0, 0, 5)]; s.cur = null; } if (ev.e === 'tool' && ev.id === 'undo') { const k = s.strokes.pop(); if (k) k.del(); s.cur = null; A.sfx('back'); } if (ev.e === 'tool' && ev.id === 'clear') { wipe(s); A.sfx('whoosh'); } },
+    onChoice(p, i) { if (phase === 'pick' && p === drawer) return choose(clamp(i | 0, 0, 2)); if (copy || phase !== 'draw' || p === drawer) return; const s = S.get(p); if (s.got) return; if (opts[i] === word) correct(p, false); else { s.got = 1; ctx.hud.status(p, 'Wrong', 'bad'); A.sfx('miss'); ctx.buzz(p, 'bad'); ctx.tell(p, 'Not that one', 'bad'); if (ps.every((q) => q === drawer || S.get(q).got)) finishRound(); } },
+    destroy() { hint.remove(); },
   };
-  void rand;
 }

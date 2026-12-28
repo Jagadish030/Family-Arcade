@@ -1,12 +1,17 @@
-/* Strike Lane (3D bowling). Point to aim (the arrow follows), hold GRIP, swing your arm back and forward
-   and let go of GRIP to bowl. Swing speed = ball speed; twisting the wrist as you let go curves the ball.
-   10 Frames (full scoring) · Quick 3 · Spare Hunt (ten tricky leaves, one ball each). Players take turns. */
-import { THREE, INK, inkMat, flatMat, outline, textTexture, glowSprite, printLamp } from '../tv/stage3d.js';
+/* Strike Lane: point to aim, hold GRIP (your aim locks), swing your arm forward and let go to bowl.
+   Swing speed is ball speed, twisting the wrist curves the ball, letting go at the fastest moment is a Perfect release.
+   Pins are real tumbling bodies. Three balls: House, Heavy (hits hard, hardly curves), Spinner (curves a lot).
+   10 Frames (full scoring) · Quick 3 (last frame counts double) · Spare Hunt (ten tricky leaves).
+   Waiting players guess how many pins will fall: every right guess is +2. */
+import { THREE, textTexture, printLamp } from '../tv/stage3d.js';
+import { V, mat, mesh, still, canvasTex, plankTex, person, finish, ribbon } from '../tv/kit.js';
 import { clamp, rand } from '../core/util.js';
 
-const LEN = 18.3, HALF = .525, RB = .109, RP = .06;
-const PIN_POS = (() => { const P = []; const dz = .2635, dx = .1524; let n = 0; for (let r = 0; r < 4; r++) for (let k = 0; k <= r; k++) { P.push([(k - r / 2) * dx * 2, -LEN + .5 - r * dz, ++n]); } return P; })();
+const LEN = 18.3, HALF = .525, RB = .109, SUB = 5, MP = 1.55, IP = .013;
+const PINS = (() => { const P = []; let n = 0; for (let r = 0; r < 4; r++) for (let k = 0; k <= r; k++) P.push([(k - r / 2) * .3048, -LEN + .5 - r * .2635, ++n]); return P; })();
+const BALLS = [{ id: 'house', name: 'House ball', m: 6.4, hook: 1, spd: 1 }, { id: 'heavy', name: 'Heavy ball', m: 8.6, hook: .45, spd: .92 }, { id: 'spin', name: 'Spinner', m: 5.4, hook: 1.9, spd: 1.04 }];
 const LEAVES = [[7, 10], [4, 6, 7, 10], [2, 4, 5, 8], [6, 10], [1, 2, 4, 7], [3, 6, 9, 10], [5, 8, 9], [2, 7], [3, 10], [4, 7, 9, 10]];
+const PTS = [[.03, .03], [.115, .06], [.25, .034], [.345, .033]];          // the pin as four balls up its height
 
 export function frameScores(rolls, frames = 10) {
   const out = []; let i = 0, total = 0;
@@ -20,135 +25,110 @@ export function frameScores(rolls, frames = 10) {
 }
 
 export default async function create(ctx) {
-  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode;
-  const st = ctx.stage3d({ fov: 52, bg: INK.night, fogNear: 25, fogFar: 60, hdr: 'night' });
-  const { scene, camera } = st;
-  const FRAMES = mode === 'quick' ? 3 : 10;
+  const ps = ctx.players, n = ps.length, A = ctx.audio, D = ctx.D, mode = ctx.mode, spares = mode === 'spares', FRAMES = mode === 'quick' ? 3 : 10;
+  const st = ctx.stage3d({ fov: 46, bg: 0x0d1222, fogNear: 22, fogFar: 60, hdr: 'night', shadows: 4 }), { scene, camera } = st; st.recOn = true; st.sun.position.set(-3, 9, 4);
 
-  /* ---------- lane ---------- */
-  const lc = document.createElement('canvas'); lc.width = 128; lc.height = 1024; const lg = lc.getContext('2d');
-  for (let i = 0; i < 16; i++) { lg.fillStyle = i % 2 ? '#e2a85a' : '#d99a48'; lg.fillRect(i * 8, 0, 8, 1024); }
-  lg.fillStyle = 'rgba(0,0,0,.08)'; for (let y = 0; y < 1024; y += 64) lg.fillRect(0, y, 128, 2);
-  lg.fillStyle = '#e8341c'; for (let k = 0; k < 7; k++) { const x = 16 + k * 16, y = 820 - Math.abs(k - 3) * 22; lg.beginPath(); lg.moveTo(x, y); lg.lineTo(x - 5, y + 18); lg.lineTo(x + 5, y + 18); lg.fill(); }
-  const ltex = new THREE.CanvasTexture(lc); ltex.colorSpace = THREE.SRGBColorSpace;
-  const lane = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, LEN + 1), new THREE.MeshStandardMaterial({ map: ltex, roughness: .22, metalness: 0 })); lane.rotation.x = -Math.PI / 2; lane.position.z = -LEN / 2 + .5; scene.add(lane);
-  for (const s of [-1, 1]) { const gt = new THREE.Mesh(new THREE.BoxGeometry(.24, .08, LEN + 1), inkMat(INK.ink)); gt.position.set(s * (HALF + .12), -.05, -LEN / 2 + .5); scene.add(gt); const wall = new THREE.Mesh(new THREE.BoxGeometry(.5, .4, LEN + 4), inkMat(0x1d2028, { roughness: .35, metalness: .4 })); wall.position.set(s * (HALF + .5), .1, -LEN / 2); scene.add(wall); }
-  const back = new THREE.Mesh(new THREE.BoxGeometry(3, 1.5, .3), inkMat(INK.ink)); back.position.set(0, .4, -LEN - .9); scene.add(back);
-  const sign = new THREE.Mesh(new THREE.BoxGeometry(2.4, .5, .1), inkMat(0x2a2d35, { metalness: .6, roughness: .3 })); sign.position.set(0, 1.5, -LEN - .7); scene.add(sign); outline(sign, 1.03);
-  // the far wall: a printed masking panel over the pins, with lamps
-  const mask = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.2), inkMat(0x161a26, { roughness: .6 })); mask.position.set(0, 2.6, -LEN - 1.05); scene.add(mask);
-  const mt = textTexture('Strike Lane', { size: 120, color: '#ffb000', shadow: '#111111' });
-  const word = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.6), new THREE.MeshBasicMaterial({ map: mt, transparent: true })); word.position.set(0, 2.7, -LEN - 1); scene.add(word);
-  for (let i = -3; i <= 3; i++) { const l = printLamp(i % 2 ? 0xffb000 : 0xf4e9d4, .5); l.position.set(i * 1.9, 4.05, -LEN - 1); scene.add(l); }
-  const wallL = new THREE.Mesh(new THREE.PlaneGeometry(60, 12), inkMat(INK.deep)); wallL.position.set(0, 5, -LEN - 1.2); scene.add(wallL);
-  const foul = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, .03), flatMat(INK.ink)); foul.rotation.x = -Math.PI / 2; foul.position.set(0, .003, 0); scene.add(foul);
+  /* ---------- the hall: seven lanes, masking units, screens ---------- */
+  const laneT = canvasTex(256, 2048, (g) => { for (let i = 0; i < 20; i++) { const c = 205 + (i * 37 % 22); g.fillStyle = `rgb(${c},${c * .72 | 0},${c * .4 | 0})`; g.fillRect(i * 12.8, 0, 13, 2048); g.fillStyle = 'rgba(70,35,10,.28)'; g.fillRect(i * 12.8, 0, 1, 2048); } for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(90,45,12,${Math.random() * .13})`; g.fillRect(Math.random() * 256, Math.random() * 2048, 1.5, 40 + Math.random() * 160); } g.fillStyle = '#7a1f16'; for (let k = 0; k < 7; k++) { const x = 32 + k * 32, y = 1560 - (3 - Math.abs(k - 3)) * 40; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 8, y + 34); g.lineTo(x + 8, y + 34); g.fill(); } for (const x of [48, 80, 112, 144, 176, 208]) { g.beginPath(); g.arc(x, 1800, 4, 0, 7); g.fill(); } });
+  const laneM = new THREE.MeshPhysicalMaterial({ map: laneT, roughness: .16, clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: .9 }), gut = mat(0x14171f, .4, .4), cap = mat(0x2a3040, .45, .3), W = HALF * 2 + .66, hall = still(new THREE.Group()); scene.add(hall);
+  for (let i = -3; i <= 3; i++) { const x = i * W * 1.0, l = mesh(new THREE.PlaneGeometry(HALF * 2, LEN + 1.2), laneM, x, 0, -LEN / 2 + .1, hall); l.rotation.x = -Math.PI / 2; for (const s of [-1, 1]) { mesh(new THREE.BoxGeometry(.2, .05, LEN + 1.2), gut, x + s * (HALF + .11), -.07, -LEN / 2 + .1, hall, false); mesh(new THREE.BoxGeometry(.12, .16, LEN + 1.2), cap, x + s * (HALF + .28), 0, -LEN / 2 + .1, hall, false); } }
+  const floor = mesh(new THREE.PlaneGeometry(26, 7), new THREE.MeshPhysicalMaterial({ map: plankTex(['#8d5c33', '#9a673a', '#83532c', '#a06d40'], [8, 2]), roughness: .3, clearcoat: .6 }), 0, -.002, 4.2, hall); floor.rotation.x = -Math.PI / 2; mesh(new THREE.BoxGeometry(HALF * 14, .012, .04), mat(0x101218), 0, .004, .66, hall, false);
+  mesh(new THREE.BoxGeometry(26, 1.7, .3), mat(0x070910, .9), 0, .4, -LEN - 1.5, hall, false); const maskT = canvasTex(1024, 256, (g) => { const q = g.createLinearGradient(0, 0, 0, 256); q.addColorStop(0, '#101a33'); q.addColorStop(1, '#22365e'); g.fillStyle = q; g.fillRect(0, 0, 1024, 256); for (let i = 0; i < 80; i++) { g.fillStyle = `rgba(${i % 2 ? '255,196,84' : '120,190,255'},${Math.random() * .4})`; g.fillRect(Math.random() * 1024, Math.random() * 256, 2 + Math.random() * 90, 3); } });
+  mesh(new THREE.BoxGeometry(17, 1.5, .2), new THREE.MeshBasicMaterial({ map: maskT }), 0, 1.6, -LEN - .5, hall, false); const sg = textTexture('STRIKE LANE', { size: 130, color: '#f6c453', shadow: null }), sign = mesh(new THREE.PlaneGeometry(4.6, 4.6 * sg.userData.h / sg.userData.w), new THREE.MeshBasicMaterial({ map: sg, transparent: true }), 0, 1.62, -LEN - .38, hall, false); sign.renderOrder = 2;
+  for (let i = 0; i < 6; i++) mesh(new THREE.BoxGeometry(12, .03, .1), new THREE.MeshBasicMaterial({ color: i % 2 ? 0x4cc9ff : 0xffd9a0 }), 0, 3.3, -2 - i * 3.1, hall, false); mesh(new THREE.BoxGeometry(26, .1, 26), mat(0x0a0e18, .9), 0, 3.45, -8, hall, false); const pl = new THREE.PointLight(0xfff0d8, 14, 9); pl.position.set(0, 2.3, -LEN + 2); scene.add(pl); const pl2 = new THREE.PointLight(0xffe4c0, 12, 9); pl2.position.set(-1.5, 2.7, 2.5); scene.add(pl2);
+  for (const s of [-1, 1]) { const l = printLamp(s > 0 ? 0xff5a7a : 0x4cc9ff, 1.6); l.position.set(s * 5.5, 2.4, -LEN - .3); hall.add(l); }
 
   /* ---------- pins ---------- */
-  const prof = [[0, 0], [.03, 0], [.045, .05], [.06, .14], [.058, .2], [.045, .26], [.025, .29], [.024, .31], [.035, .35], [.03, .37], [0, .38]].map(([x, y]) => new THREE.Vector2(x * 1.05, y));
-  const pinGeo = new THREE.LatheGeometry(prof, 14);
-  const pinMat = inkMat(INK.paper);
-  const pins = PIN_POS.map(([x, z, n]) => { const m = new THREE.Mesh(pinGeo, pinMat); outline(m, 1.08); const band = new THREE.Mesh(new THREE.CylinderGeometry(.027, .027, .02, 12), inkMat(INK.red)); band.position.y = .3; m.add(band); scene.add(m); return { m, n, x0: x, z0: z, x, z, vx: 0, vz: 0, down: false, gone: false, tilt: 0, ta: 0 }; });
-  const ballM = new THREE.Mesh(new THREE.SphereGeometry(RB, 20, 14), inkMat(0xffffff, { noCache: true })); scene.add(ballM); outline(ballM, 1.06);
-  const arrow = new THREE.Mesh(new THREE.ConeGeometry(.08, .3, 3), flatMat(INK.gold)); arrow.rotation.x = -Math.PI / 2; scene.add(arrow);
-  const aimLine = new THREE.Mesh(new THREE.PlaneGeometry(.025, 6), new THREE.MeshBasicMaterial({ color: INK.gold, transparent: true, opacity: .6 })); aimLine.rotation.x = -Math.PI / 2; scene.add(aimLine);
+  const prof = [[0, 0], [.026, 0], [.03, .01], [.05, .07], [.0605, .115], [.055, .165], [.036, .225], [.0235, .265], [.0235, .28], [.0295, .32], [.0325, .345], [.028, .368], [.012, .38], [0, .381]].map(([x, y]) => new THREE.Vector2(x, y)), pinG = new THREE.LatheGeometry(new THREE.SplineCurve(prof).getPoints(40).map((v) => new THREE.Vector2(Math.max(0, v.x), v.y)), 22), white = new THREE.MeshPhysicalMaterial({ color: 0xf7f5ef, roughness: .22, clearcoat: 1 }), red = mat(0xc4231c, .35);
+  const pinMesh = () => { const g = new THREE.Group(); mesh(pinG, white, 0, 0, 0, g); for (const y of [.247, .268]) mesh(new THREE.CylinderGeometry(y < .25 ? .031 : .0265, y < .25 ? .034 : .028, .009, 20, 1, true), red, 0, y, 0, g, false); return g; };
+  for (let i = -3; i <= 3; i++) if (i) for (const [x, z] of PINS) { const g = still(pinMesh()); g.position.set(x + i * W, 0, z); hall.add(g); }
+  const pins = PINS.map(([x, z, k]) => { const g = pinMesh(); scene.add(g); return { g, k, x0: x, z0: z, p: V(x, 0, z), v: V(), w: V(), q: new THREE.Quaternion(), awake: false, gone: false }; });
+  const ball = new THREE.Group(), bm = mesh(new THREE.SphereGeometry(RB, 36, 24), finish(ps[0]), 0, 0, 0, ball); for (const [x, y] of [[-.02, .02], [.02, .02], [0, -.022]]) mesh(new THREE.SphereGeometry(.013, 10, 8), mat(0x05060a), x, y, RB * .955, ball, false); scene.add(ball); const trail = ribbon(scene, 0xffffff, 16, .16);
+  const aim = still(new THREE.Group()), dots = []; for (let i = 0; i < 16; i++) { const d = mesh(new THREE.CircleGeometry(.03, 16), new THREE.MeshBasicMaterial({ color: 0xf6c453, transparent: true, opacity: .95 - i * .045 }), 0, .012, 0, aim, false); d.rotation.x = -Math.PI / 2; dots.push(d); } scene.add(aim);
+  const men = new Map(ps.map((p) => { const a = person(p); a.g.visible = false; scene.add(a.g); return [p, a]; }));
 
   /* ---------- state ---------- */
-  const S = new Map(ps.map((p) => [p, { rolls: [], leaves: 0, pinsTotal: 0 }]));
-  ctx.hud.players(ps, { digits: 3, label: mode === 'spares' ? 'spares' : 'score' });
-  let turn = 0, frame = 0, ballInFrame = 0, phase = 'intro', B = null, aimX = 0, aimA = 0, hold = null, settleT = 0, leaveIdx = 0, camZ = 1.8, curveRoll = [];
-
-  function rack(list) { for (const p of pins) { p.x = p.x0; p.z = p.z0; p.vx = p.vz = 0; p.tilt = 0; p.down = false; p.gone = !(list ? list.includes(p.n) : true); p.m.visible = !p.gone; } }
-  function standing() { return pins.filter((p) => !p.gone && !p.down); }
-  const cur = () => ps[turn];
-
-  function startTurn() {
-    phase = 'aim'; B = null; curveRoll = []; hold = null;
-    if (ballInFrame === 0) rack(mode === 'spares' ? LEAVES[leaveIdx % LEAVES.length] : null);
-    const p = cur(); ctx.hud.active(p); ballM.material.color.set(p.color.hex);
-    ctx.layout(p, { kind: 'buttons', hint: 'Point to aim. Hold GRIP, swing back and forward, let go to bowl. Twist to curve.', buttons: [{ id: 'grip', label: 'GRIP', sub: 'hold · swing · let go', round: true }], touch: { mode: 'throw', aimBtn: 'grip', hide: ['grip'], label: 'Drag to aim · flick up to bowl', hint: 'Drag left or right to aim, then flick up the pad. Drift sideways as you flick to curve.' } });
-    for (const q of ps) if (q !== p) ctx.layout(q, { kind: 'watch', text: `${p.name} is bowling` });
-    ctx.hud.prompt(`${p.name} · ${mode === 'spares' ? `leave ${leaveIdx + 1} of 10` : `frame ${frame + 1}${FRAMES === 10 ? '' : ` of ${FRAMES}`} · ball ${ballInFrame + 1}`}`);
+  const S = new Map(ps.map((p) => [p, { rolls: [], leaves: 0, pins: 0, guess: 0, bonus: 0, perfect: 0, ball: 0 }])); ctx.hud.players(ps, { digits: 3, label: spares ? 'spares' : 'score' });
+  let turn = 0, frame = 0, bif = 0, leave = 0, phase = 'intro', B = null, ax = 0, aa = 0, hold = null, camZ = 3.4, over = false, throwT = 0, settle = 0, guesses = new Map(), party = 0;
+  const cur = () => ps[turn], up = () => pins.filter((q) => !q.gone && !q.awake), kind = () => BALLS[S.get(cur()).ball];
+  function rack(list) { for (const q of pins) { q.p.set(q.x0, 0, q.z0); q.v.set(0, 0, 0); q.w.set(0, 0, 0); q.q.identity(); q.awake = false; q.gone = list ? !list.includes(q.k) : false; q.g.visible = !q.gone; q.g.position.copy(q.p); q.g.quaternion.copy(q.q); } A.sfx('slide', { vol: .4 }); }
+  function ui(p) { ctx.layout(p, { kind: 'buttons', hint: 'Point to aim, then hold GRIP', buttons: [{ id: 'grip', label: 'GRIP', sub: 'hold · swing · let go', round: true }, { id: 'ball', label: kind().name, small: true, alt: true }], touch: { mode: 'throw', aimBtn: 'grip', hide: ['grip'], label: 'Drag to aim, flick up to bowl', hint: 'Flick up the pad to bowl. Flick a little sideways to curve.' } }); }
+  function start() {
+    phase = 'aim'; B = null; hold = null; throwT = 0; trail.clear(); if (bif === 0) rack(spares ? LEAVES[leave] : null); const p = cur(); ctx.hud.active(p); bm.material = finish(p); trail.material.color.set(0xffffff); for (const [q, a] of men) a.g.visible = q === p; ui(p); guesses.clear();
+    for (const q of ps) if (q !== p) ctx.layout(q, bif === 0 && n > 1 ? { kind: 'choices', hint: `${p.name} bowls. How many pins fall?`, choices: spares ? ['Clears them all', 'Leaves some'] : ['0 to 5', '6 to 8', '9', 'Strike'] } : { kind: 'watch', text: `${p.name} is bowling`, cheer: true });
+    ctx.hud.prompt(`${p.name} · ${spares ? `leave ${leave + 1} of 10` : `frame ${frame + 1} of ${FRAMES} · ball ${bif + 1}`}${mode === 'quick' && frame === FRAMES - 1 ? ' · counts double' : ''}`);
   }
-
-  function release(spd, hook) {
-    const p = cur(); const speed = clamp(3.8 + (spd - 150) / 95, 4, 10.5) * (.92 + .08 * D);
-    B = { x: aimX, z: -.1, vx: Math.sin(aimA) * speed, vz: -Math.cos(aimA) * speed, hook: clamp(hook, -1, 1) * 1.6, gutter: false, spin: 0, t: 0 };
-    phase = 'roll'; A.sfx('roll', { d: 2.4 }); ctx.buzz(p, 40); ctx.hud.prompt(null);
+  function release(spd, curve, good) {
+    const p = cur(), k = kind(), v = clamp(5.2 + (spd - 150) / 80, 5.4, 11) * k.spd, wob = good ? 0 : (1 - ctx.pull(p)) * rand(-.007, .007) * D; if (good) { S.get(p).perfect++; ctx.perfect(p, 'Perfect release', .5, .6); }
+    B = { p: V(ax, RB, .3), v: V(Math.sin(aa + wob) * v, 0, -Math.cos(aa + wob) * v), hook: clamp(curve, -1, 1) * 1.7 * k.hook, m: k.m, t: 0, gutter: 0, roll: 0 }; phase = 'roll'; throwT = .001; A.sfx('roll', { d: 2.2 }); ctx.buzz(p, 'hit'); ctx.hud.prompt(null); for (const q of ps) if (q !== p) ctx.layout(q, { kind: 'watch', text: guesses.has(q) ? 'Guess locked in' : `${p.name} is bowling`, cheer: true });
   }
+  const total = (p) => { let l = 0; for (const v of frameScores(S.get(p).rolls, FRAMES)) if (v != null) l = v; const s = S.get(p); return l + s.bonus + s.guess * 2; };
 
-  function score(p) { const f = frameScores(S.get(p).rolls, FRAMES); let last = 0; for (const v of f) if (v != null) last = v; return last; }
-  function after() {
-    const p = cur(), s = S.get(p);
-    const knocked = pins.filter((q) => !q.gone && q.down).length;
-    for (const q of pins) if (q.down) q.gone = true;
-    if (mode === 'spares') {
-      const cleared = standing().length === 0; if (cleared) { s.leaves++; A.sfx('win'); ctx.hud.banner('Spare!', { ms: 1300 }); } else ctx.hud.banner(`${knocked} down`, { ms: 1100 });
-      s.pinsTotal += knocked; ctx.hud.score(p, s.leaves);
-      turn = (turn + 1) % ps.length; if (turn === 0) leaveIdx++; if (leaveIdx >= LEAVES.length) return end();
-      ballInFrame = 0; return setTimeout(startTurn, 1500);
+  /* ---------- pin physics: gravity, spin, floor and each other ---------- */
+  const r1 = V(), r2 = V(), rel = V(), nn = V(), tmp = V(), dq = new THREE.Quaternion();
+  const pt = (q, i, out) => out.set(0, PTS[i][0], 0).applyQuaternion(q.q).add(q.p), com = (q, out) => out.set(0, .148, 0).applyQuaternion(q.q).add(q.p);
+  function push(q, at, imp) { q.awake = true; q.v.addScaledVector(imp, 1 / MP); com(q, tmp); tmp.subVectors(at, tmp).cross(imp); q.w.addScaledVector(tmp, 1 / IP * .55); if (q.w.length() > 26) q.w.setLength(26); }
+  const velAt = (q, at, out) => { com(q, out); out.subVectors(at, out); return out.crossVectors(q.w, out).add(q.v); };
+  function step(h) {
+    B.t += h; if (!B.gutter && B.p.z < -LEN * .42) B.v.x += B.hook * h * 1.25; B.p.addScaledVector(B.v, h); B.v.z *= 1 - .02 * h; if (B.p.z > -LEN - .7) { if (!B.gutter && Math.abs(B.p.x) > HALF - .01) { B.gutter = Math.sign(B.p.x); A.sfx('miss'); } if (B.gutter) { B.p.x += (B.gutter * (HALF + .11) - B.p.x) * Math.min(1, h * 16); B.p.y += (RB - .07 - B.p.y) * Math.min(1, h * 12); B.v.x *= .9; } } else B.p.y -= h * 2;
+    for (const q of pins) {
+      if (q.gone) continue;
+      if (!B.gutter && Math.abs(q.p.z - B.p.z) < .5) for (let i = 0; i < 4; i++) { pt(q, i, r1); nn.subVectors(r1, B.p); const d = nn.length(), m = RB + PTS[i][1]; if (d < m && d > 1e-5) { nn.multiplyScalar(1 / d); velAt(q, r1, rel); const vn = B.v.dot(nn) - rel.dot(nn); q.p.addScaledVector(nn, m - d); if (vn > 0) { const j = 1.62 * vn / (1 / B.m + 1 / MP); if (!q.awake) { hits++; if (hits < 5) A.sfx('pin', { n: 2 }); } push(q, r1, nn.clone().multiplyScalar(j)); B.v.addScaledVector(nn, -j / B.m); B.v.y = 0; } } }
     }
-    s.rolls.push(knocked); s.pinsTotal += knocked; ctx.hud.score(p, score(p));
-    const last = frame === FRAMES - 1;
-    const frameRolls = (() => { let i = 0, f = 0; const r = s.rolls; while (f < frame && i < r.length) { if (r[i] === 10) i += 1; else i += 2; f++; } return r.slice(i); })();
-    let done = false, msg = `${knocked}`;
-    if (!last) { if (ballInFrame === 0 && knocked === 10) { msg = 'STRIKE!'; done = true; } else if (ballInFrame === 1) { msg = frameRolls[0] + knocked === 10 ? 'Spare!' : `${frameRolls[0] + knocked} pins`; done = true; } }
-    else { const sum = frameRolls.reduce((a, b) => a + b, 0); if (knocked === 10 && (ballInFrame === 0 || frameRolls[ballInFrame - 1] === 10 || (ballInFrame === 1 && sum - knocked === 0))) msg = 'STRIKE!'; else if (ballInFrame === 1 && frameRolls[0] + knocked === 10) msg = 'Spare!'; if (ballInFrame === 2 || (ballInFrame === 1 && frameRolls[0] + frameRolls[1] < 10)) done = true; }
-    ctx.hud.banner(msg, { ms: 1300, tone: msg === 'STRIKE!' ? 'good' : '' }); if (msg === 'STRIKE!') { A.sfx('crowd'); ctx.say('Strike!'); } else if (msg === 'Spare!') A.sfx('win');
-    if (done) { ballInFrame = 0; turn = (turn + 1) % ps.length; if (turn === 0) frame++; if (frame >= FRAMES) return end(); }
-    else { ballInFrame++; if (last && (knocked === 10 || standing().length === 0)) rack(null); }
-    setTimeout(startTurn, 1600);
+    for (let a = 0; a < 10; a++) { const q = pins[a]; if (q.gone) continue; for (let b = a + 1; b < 10; b++) { const o = pins[b]; if (o.gone || (!q.awake && !o.awake)) continue; if (q.p.distanceToSquared(o.p) > .6) continue; for (let i = 0; i < 4; i++) { pt(q, i, r1); for (let j = 0; j < 4; j++) { pt(o, j, r2); nn.subVectors(r2, r1); const d = nn.length(), m = PTS[i][1] + PTS[j][1]; if (d >= m || d < 1e-5) continue; nn.multiplyScalar(1 / d); const va = velAt(q, r1, rel).dot(nn), vb = velAt(o, r2, rel).dot(nn), vn = va - vb; if (q.awake) q.p.addScaledVector(nn, -(m - d) * .5); if (o.awake) o.p.addScaledVector(nn, (m - d) * .5); if (vn > .12) { const J = 1.5 * vn * MP * .5; if (!o.awake || !q.awake) { hits++; if (hits % 2) A.sfx('pin', { n: 1 }); } push(o, r2, nn.clone().multiplyScalar(J)); push(q, r1, nn.clone().multiplyScalar(-J)); } } } } }
+    for (const q of pins) {
+      if (q.gone || !q.awake) continue; q.v.y -= 9.8 * h; com(q, r1); const c0 = r1.clone(); q.p.addScaledVector(q.v, h); const wl = q.w.length(); if (wl > 1e-4) { dq.setFromAxisAngle(tmp.copy(q.w).multiplyScalar(1 / wl), wl * h); q.q.premultiply(dq).normalize(); com(q, r2); q.p.add(c0.addScaledVector(q.v, h).sub(r2)); }
+      const deck = q.p.z < -LEN - .95 || Math.abs(q.p.x) > HALF + .02 ? -.35 : 0;
+      for (const i of [0, 1, 3]) { pt(q, i, r1); const pen = deck + PTS[i][1] - r1.y; if (pen <= 0) continue; q.p.y += pen * .7; velAt(q, r1, rel); if (rel.y < 0) { com(q, tmp); const lx = r1.x - tmp.x, lz = r1.z - tmp.z, j = -1.28 * rel.y / (1 / MP + (lx * lx + lz * lz) / IP); q.v.y += j / MP; q.w.add(tmp.set(-lz * j / IP, 0, lx * j / IP)); } q.v.x *= 1 - 1.6 * h; q.v.z *= 1 - 1.6 * h; q.w.multiplyScalar(1 - 1.8 * h); }
+      q.w.multiplyScalar(1 - .25 * h); if (Math.abs(q.p.x) > HALF + .27) { q.p.x = Math.sign(q.p.x) * (HALF + .27); q.v.x *= -.35; } if (q.p.z < -LEN - 1.3) { q.p.z = -LEN - 1.3; q.v.z *= -.25; }
+    }
   }
+  let hits = 0;
 
+  async function after() {
+    phase = 'scored'; const p = cur(), s = S.get(p); let knocked = 0; for (const q of pins) if (!q.gone && q.awake) knocked++; const cleared = up().length === 0; let msg = `${knocked}`, tone = '', big = false, done = true; const first = bif === 0;
+    if (spares) { if (cleared) { s.leaves++; msg = 'Spare!'; tone = 'good'; big = true; } else msg = `${knocked} down`; s.pins += knocked; ctx.hud.score(p, s.leaves); }
+    else {
+      const start0 = (() => { let i = 0, f = 0; while (f < frame && i < s.rolls.length) { i += s.rolls[i] === 10 ? 1 : 2; f++; } return i; })(); s.rolls.push(knocked); s.pins += knocked; if (mode === 'quick' && frame === FRAMES - 1) s.bonus += knocked; const fr = s.rolls.slice(start0), last = frame === FRAMES - 1, strike = knocked === 10; ctx.hud.score(p, total(p));
+      if (strike && (bif === 0 || last)) { msg = 'Strike!'; tone = 'good'; big = true; } else if (cleared) { msg = 'Spare!'; tone = 'good'; big = true; } else if (bif > 0) msg = `${fr[bif - 1] === 10 ? knocked : fr[bif - 1] + knocked} pins`; else if (!knocked) msg = 'Gutter ball';
+      done = last ? bif === 2 || (bif === 1 && fr[0] + fr[1] < 10) : strike || bif === 1;
+    }
+    if (first) for (const [q, i] of guesses) { const ok = spares ? (i === 0) === cleared : i === (knocked < 6 ? 0 : knocked < 9 ? 1 : knocked === 9 ? 2 : 3); if (ok) { S.get(q).guess++; if (!spares) ctx.hud.score(q, total(q)); ctx.buzz(q, 'win'); } ctx.layout(q, { kind: 'watch', text: ok ? 'Right! +2' : 'Not this time', sub: `${knocked} pins`, cheer: true }); }
+    ctx.hud.banner(msg, { ms: 1500, tone }); if (big) { party = 2.4; A.sfx('cheer'); ctx.buzz(p, 'win'); ctx.say(msg); if (msg === 'Strike!') { await ctx.wait(.9); await st.replay({ seconds: 1.9, speed: .32, camera: (c, k) => { c.position.set(-1.15 + k * .9, .5 + k * .3, -LEN + 1.75); c.lookAt(0, .16, -LEN + .1); } }); } } else ctx.buzz(p, knocked ? 'tap' : 'bad');
+    await ctx.wait(big ? .8 : 1.2); for (const q of pins) if (q.awake) { q.gone = true; q.g.visible = false; }
+    if (spares) { turn = (turn + 1) % n; if (!turn) leave++; if (leave >= LEAVES.length) return end(); bif = 0; return start(); }
+    if (done) { bif = 0; turn = (turn + 1) % n; if (!turn) { frame++; ctx.heat(frame / FRAMES); if (frame === FRAMES - 1) ctx.hud.banner(mode === 'quick' ? 'Last frame: double' : 'Last frame', { ms: 1200 }); } if (frame >= FRAMES) return end(); } else { bif++; if (cleared) rack(null); } start();
+  }
   function end() {
-    phase = 'over'; A.music.stop(.8); ctx.hud.prompt(null);
-    const ranking = ps.map((p) => { const s = S.get(p); if (mode === 'spares') return { p, score: s.leaves * 100 + s.pinsTotal, display: s.leaves, line: `${s.leaves} of ${LEAVES.length} spares · ${s.pinsTotal} pins`, best: ctx.best(p, s.leaves) }; const sc = score(p); return { p, score: sc, line: `${sc} points · ${s.rolls.filter((r, i) => r === 10).length} strikes`, best: ctx.best(p, sc) }; }).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
+    if (over) return; over = true; phase = 'over'; A.music.stop(.8); ctx.hud.prompt(null);
+    ctx.finish({ ranking: ps.map((p) => { const s = S.get(p); if (spares) return { p, score: s.leaves * 100 + s.pins + s.guess * 2, display: s.leaves, line: `${s.leaves} of 10 cleared · ${s.pins} pins`, best: ctx.best(p, s.leaves) }; const sc = total(p); return { p, score: sc, line: `${s.rolls.filter((r) => r === 10).length} strikes · ${s.perfect} perfect · ${s.guess} right guesses`, best: ctx.best(p, sc) }; }).sort((a, b) => b.score - a.score) });
   }
-
-  (async () => {
-    ctx.hud.banner(mode === 'spares' ? 'Spare Hunt' : mode === 'quick' ? 'Quick 3' : '10 Frames', { sub: 'Hold GRIP, swing your arm, let go', ms: 2400 });
-    A.music.play('chill'); await ctx.wait(2.6); startTurn();
-  })();
-
+  (async () => { rack(spares ? LEAVES[0] : null); ctx.hud.banner({ spares: 'Spare Hunt', quick: 'Quick 3', tenpin: '10 Frames' }[mode], { sub: 'Hold GRIP, swing forward, let go', ms: 2400 }); A.music.play('chill'); await ctx.wait(2.6); start(); })();
+  function letGo() { if (!hold || phase !== 'aim') return; const h = hold; hold = null; if (h.peak < 105) { ctx.tell(cur(), 'Swing your arm, then let go', 'bad', 1800); ctx.hud.prompt('Swing your arm before letting go'); A.sfx('miss'); return; } release(h.peak, h.touch != null ? h.touch : h.curve, h.peakT && ctx.time - h.peakT < .16 && h.peak > 170); }
+  const look = V(0, .3, -8);
   return {
     update(dt) {
-      const p = cur();
+      if (st.replaying) { st.render(dt); return; } const p = cur(), man = p && men.get(p);
       if (phase === 'aim' && p) {
-        aimX = clamp(p.m.px * .32, -HALF + RB, HALF - RB); aimA = clamp(-p.m.px * 0 + p.m.px * .05, -.09, .09);
-        if (hold) { hold.peak = Math.max(hold.peak, p.m.rot); curveRoll.push([ctx.time, p.m.roll]); while (curveRoll.length && ctx.time - curveRoll[0][0] > .35) curveRoll.shift(); }
-        ballM.position.set(aimX, RB + (hold ? .25 : 0), .2); arrow.visible = aimLine.visible = true;
-        arrow.position.set(aimX + Math.sin(aimA) * .6, .02, -.6); arrow.rotation.z = -aimA; aimLine.position.set(aimX + Math.sin(aimA) * 3.3, .01, -3.3); aimLine.rotation.z = -aimA;
-      } else { arrow.visible = aimLine.visible = false; }
-      if (phase === 'roll' && B) {
-        const sub = 4; for (let k = 0; k < sub; k++) {
-          const h = dt / sub; B.t += h;
-          if (!B.gutter && B.z < -LEN * .45) B.vx += B.hook * h;
-          B.x += B.vx * h; B.z += B.vz * h; B.vz *= 1 - .02 * h;
-          if (!B.gutter && Math.abs(B.x) > HALF - RB * .3) { B.gutter = true; B.x = Math.sign(B.x) * (HALF + .1); B.vx = 0; A.sfx('miss'); }
-          if (!B.gutter) for (const q of pins) { if (q.gone) continue; const dx = q.x - B.x, dz = q.z - B.z, d = Math.hypot(dx, dz); if (d < RB + RP) { const nx = dx / d, nz = dz / d; const rel = (B.vx - q.vx) * nx + (B.vz - q.vz) * nz; if (rel > 0) { const j = 2 * rel / (1 / 7 + 1 / 1.5); q.vx += j / 1.5 * nx; q.vz += j / 1.5 * nz; B.vx -= j / 7 * nx; B.vz -= j / 7 * nz; q.down = true; A.sfx('pin', { n: 2 }); } q.x = B.x + nx * (RB + RP); q.z = B.z + nz * (RB + RP); } }
-          for (const q of pins) { if (q.gone || (!q.down && !q.vx && !q.vz)) continue; q.x += q.vx * h; q.z += q.vz * h; const f = Math.pow(.25, h); q.vx *= f; q.vz *= f; for (const o of pins) { if (o === q || o.gone) continue; const dx = o.x - q.x, dz = o.z - q.z, d = Math.hypot(dx, dz); if (d < RP * 2.1 && d > 0) { const nx = dx / d, nz = dz / d, rel = (q.vx - o.vx) * nx + (q.vz - o.vz) * nz; if (rel > 0) { o.vx += rel * nx * .9; o.vz += rel * nz * .9; q.vx -= rel * nx * .5; q.vz -= rel * nz * .5; if (!o.down && rel > .25) { o.down = true; A.sfx('pin', { n: 1 }); } } } } if (Math.abs(q.x) > HALF + .1 || q.z < -LEN - .3) { q.down = true; } }
-        }
-        if (B.z < -LEN - .6 || B.t > 6) { phase = 'settle'; settleT = 1.6; }
+        if (!hold) { const x = p.m.px; ax += (clamp(x * .3, -HALF + RB, HALF - RB) - ax) * Math.min(1, dt * 16); aa += (clamp(x * .034, -.05, .05) - aa) * Math.min(1, dt * 16); }
+        else { hold.t += dt; const r = p.m.rot; if (r > hold.peak) { hold.peak = r; hold.peakT = ctx.time; } hold.hist.push([ctx.time, p.m.roll]); while (ctx.time - hold.hist[0][0] > .3) hold.hist.shift(); if (r > 120) hold.curve = clamp((p.m.roll - hold.hist[0][1]) * 1.5, -1, 1); if (hold.swung && ctx.time - hold.swung > .55) letGo(); }   // forgot to let go: it leaves the hand by itself
+        const t = hold ? Math.min(1, hold.t * 2.2) : 0; ball.position.set(ax + .02, .42 + t * .28, 1.05 + t * .42); dots.forEach((d, i) => { const z = .3 - i * .5; d.position.set(ax + Math.sin(aa) * (.3 - z), .012, z); d.material.color.setHex(hold ? 0x5dffb0 : 0xf6c453); });
       }
-      if (phase === 'settle') { for (const q of pins) { if (q.gone || (!q.down)) continue; q.x += q.vx * dt; q.z += q.vz * dt; q.vx *= .9; q.vz *= .9; } settleT -= dt; if (settleT <= 0) { phase = 'scored'; after(); } }
-      // draw
-      if (B && phase !== 'aim') { ballM.position.set(B.x, B.gutter ? .02 : RB, B.z); ballM.rotation.x -= B.vz * dt / RB; }
-      for (const q of pins) { if (q.gone && !q.down) { q.m.visible = false; continue; } q.m.visible = !q.gone || q.down; if (q.down) q.tilt = Math.min(Math.PI / 2, q.tilt + dt * 9); q.m.position.set(q.x, q.down ? .05 : 0, q.z); q.m.rotation.set(q.down ? -q.tilt * Math.sign(q.vz || -1) * -1 : 0, 0, q.down ? q.tilt * (q.x > 0 ? -.5 : .5) : 0); if (q.gone && phase === 'aim') q.m.visible = false; }
-      const target = phase === 'roll' || phase === 'settle' ? clamp((B ? B.z : 0) + 3.2, -LEN + 3.3, 2) : 2;
-      camZ += (target - camZ) * (1 - Math.exp(-dt * 3));
-      camera.position.set(0, phase === 'aim' ? 1.25 : 1.1, camZ); camera.lookAt(0, .2, camZ - 6);
+      aim.visible = phase === 'aim';
+      if (man) { throwT = throwT ? throwT + dt : 0; const back = hold ? Math.min(1, hold.t * 2.2) : 0; man.g.position.set(ax - .27, 0, 1.25); if (party > 0) man.cheer(ctx.time); else { man.stand(ctx.time); const f = throwT ? Math.min(1, throwT * 5) : 0; man.to(man.R.arm.sh, throwT ? 1.9 * f - .3 : .35 - back * 1.5); man.to(man.R.arm.el, throwT ? .5 : .15); man.to(man.spine, throwT || hold ? -.42 : -.12); if (throwT || hold) { man.to(man.L.leg.hi, .75); man.to(man.L.leg.kn, -.9); man.to(man.R.leg.hi, -.35); man.to(man.R.leg.kn, -.5); man.hips.position.y = .82; man.to(man.L.arm.sh, -.2, 0, -.9); } } if (phase === 'aim') { man.g.updateMatrixWorld(true); man.R.arm.ha.getWorldPosition(ball.position); ball.position.y -= .1; } } party = Math.max(0, party - dt);
+      if (B && phase !== 'aim') {
+        if (phase === 'roll' || phase === 'settle') { const h = Math.min(dt, .04) / SUB; for (let i = 0; i < SUB; i++) step(h); } if (phase === 'roll' && (B.p.z < -LEN - .9 || B.t > 7)) { phase = 'settle'; settle = 1.7; } if (phase === 'settle') { settle -= dt; if (settle <= 0) after(); }
+        ball.position.copy(B.p); ball.rotation.x -= B.v.length() * dt / RB; ball.rotation.y += B.hook * dt * 6; ball.visible = B.p.z > -LEN - 1.25; if (ball.visible) trail.push(V(B.p.x - .05, .02, B.p.z), V(B.p.x + .05, .02, B.p.z), .7); for (const q of pins) if (!q.gone) { q.g.position.copy(q.p); q.g.quaternion.copy(q.q); }
+      } else { ball.visible = true; hits = 0; }
+      const roll = phase === 'roll' || phase === 'settle' || phase === 'scored', tz = roll ? clamp(B.p.z + 3.3, -LEN + 2.7, 3.6) : 3.6; camZ += (tz - camZ) * (1 - Math.exp(-dt * (roll ? 3.4 : 5))); const near = clamp((camZ + LEN - 2.7) / 6, 0, 1); camera.position.set(.42 * near, 1.05 + near * .55, camZ); look.set(0, .12 + near * .2, camZ - 3.4 - near * 5); camera.lookAt(look); st.sun.position.set(-3, 9, camZ - 1); st.sun.target.position.set(0, 0, camZ - 3);
       st.render(dt);
     },
-    onButton(p, id, down) {
-      if (p !== cur() || id !== 'grip' || phase !== 'aim') return;
-      if (down) { hold = { t: ctx.time, peak: 0 }; A.sfx('select'); }
-      else if (hold) {
-        const peak = hold.peak; const r0 = curveRoll.length ? curveRoll[0][1] : 0, r1 = curveRoll.length ? curveRoll[curveRoll.length - 1][1] : 0;
-        const tcurve = hold.tcurve; hold = null; if (peak < 120) { ctx.hud.prompt('Swing your arm before letting go', 'Hold GRIP, swing, then let go'); A.sfx('miss'); return; }
-        release(peak, tcurve != null ? tcurve : (r1 - r0) * 1.4);
-      }
+    onButton(p, id, down, m) {
+      if (p !== cur() || phase !== 'aim') return; if (id === 'ball' && down) { const s = S.get(p); s.ball = (s.ball + 1) % 3; A.sfx('select'); ui(p); return; } if (id !== 'grip') return;
+      if (down) { if (m && m.ax != null) { const [sx] = p.m.evScreen(m), x = (sx - .5) * 2; ax = clamp(x * .3, -HALF + RB, HALF - RB); aa = clamp(x * .034, -.05, .05); } hold = { t: 0, peak: 0, peakT: 0, curve: 0, hist: [[ctx.time, p.m.roll]] }; A.sfx('select'); ctx.tell(p, 'Aim locked: swing and let go', 'on', 4000); } else letGo();
     },
-    onEvent(p, ev) { if (p === cur() && hold && ev.e === 'swing') { hold.peak = Math.max(hold.peak, ev.spd); if (ev.spd && Math.abs(ev.dx) > 0) hold.tcurve = clamp(ev.dx * 1.8, -.6, .6); } },
+    onEvent(p, ev) { if (p === cur() && hold && ev.e === 'swing') { hold.peak = Math.max(hold.peak, ev.spd || 0); hold.peakT = ctx.time; hold.swung = ctx.time; if (ev.touch) { hold.touch = clamp((ev.dx || 0) * 1.8, -.8, .8); hold.swung = ctx.time - .3; } } },
+    onChoice(p, i) { if (p !== cur() && phase === 'aim') { guesses.set(p, i); ctx.buzz(p, 'tap'); } },
     destroy() {},
   };
 }

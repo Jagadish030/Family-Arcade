@@ -1,258 +1,268 @@
-/* Phone motion engine.
-   Orientation: 'deviceorientation' (relative, ~60 Hz on Android Chrome) turned into a quaternion (device -> world,
-   world = x east-ish, y north-ish, z up). Motion: 'devicemotion' for linear acceleration and rotation speed.
-   From these it builds the 16-value packet (see core/proto.js) and fires gesture events:
-   swing, flick (fwd/back/left/right/up/down), jump, shake, spin, plus exercise reps for Fit Rush. */
+/* Phone motion engine, version 3.
+   Everything is measured as "how far has the phone turned since Centre", as one smooth rotation (a rotation vector).
+   That has no blind spots: it works the same for a phone held flat like a remote, upright like a sword or sideways
+   like a wheel, and never jumps when the phone passes through an awkward angle.
+
+     turn  pointing left / right        (degrees, right = +)
+     tilt  rolling the wrist left/right (degrees, right = +)
+     lift  tipping up / down            (degrees, up = +)
+
+   Aim: people move sideways in two ways, by turning or by tilting. The engine learns which one you use (or reads it
+   from the 15-second setup) and ignores the other, so a natural wrist roll does not throw the pointer off.
+   Gestures fire at the START of the move, with the direction your hand actually goes. */
 import { PK, PK_LEN } from '../core/proto.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const OPP = { up: 'down', down: 'up', left: 'right', right: 'left', back: 'fwd' };
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len3 = (a) => Math.hypot(a[0], a[1], a[2]);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-function eulerQuat(alpha, beta, gamma) {
+export function eulerQuat(alpha, beta, gamma) {
   const x = beta * DEG / 2, y = gamma * DEG / 2, z = alpha * DEG / 2;
   const cX = Math.cos(x), cY = Math.cos(y), cZ = Math.cos(z), sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
   return [sX * cY * cZ - cX * sY * sZ, cX * sY * cZ + sX * cY * sZ, cX * cY * sZ + sX * sY * cZ, cX * cY * cZ - sX * sY * sZ];
 }
-/** rotate vector v by quaternion q (x,y,z,w) */
-function rot(q, v) {
-  const [qx, qy, qz, qw] = q, [vx, vy, vz] = v;
-  const ix = qw * vx + qy * vz - qz * vy, iy = qw * vy + qz * vx - qx * vz, iz = qw * vz + qx * vy - qy * vx, iw = -qx * vx - qy * vy - qz * vz;
-  return [ix * qw + iw * -qx + iy * -qz - iz * -qy, iy * qw + iw * -qy + iz * -qx - ix * -qz, iz * qw + iw * -qz + ix * -qy - iy * -qx];
-}
+export const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 const conj = (q) => [-q[0], -q[1], -q[2], q[3]];
+/** rotate vector v by quaternion q (x,y,z,w) */
+export function rot(q, v) {
+  const u = [q[0], q[1], q[2]], t = cross(u, v).map((x) => x * 2), c = cross(u, t);
+  return [v[0] + q[3] * t[0] + c[0], v[1] + q[3] * t[1] + c[1], v[2] + q[3] * t[2] + c[2]];
+}
+/** the rotation that takes b to a, as a vector: direction = axis, length = degrees */
+function rotVec(a, b) {
+  let d = qmul(a, conj(b)); if (d[3] < 0) d = d.map((x) => -x);
+  const s = Math.hypot(d[0], d[1], d[2]); if (s < 1e-7) return [0, 0, 0];
+  const k = 2 * Math.atan2(s, d[3]) / DEG / s; return [d[0] * k, d[1] * k, d[2] * k];
+}
+
+export const DEFAULT_TUNE = { d: null, H: 24, V: 16, swing: 190, punch: 8.5, wheel: 40, done: false };
 
 export class Motion {
   constructor() {
-    this.q = [0, 0, 0, 1];
-    this.gotOrient = false; this.gotMotion = false;
-    this.cal = { yaw: 0, pitch: 0, lean: 0, steer: null };
-    this.sens = 1;            // pointer sensitivity (Low .7 · Normal 1 · High 1.4)
-    // aim comes from the phone's orientation (reliable on every Android phone), measured in a "TV frame" fixed at Centre
-    this.tv = { yaw: 0, set: false, axis: 'top', pitch0: 0, side0: 0 };
-    this.qPrev = null; this.qT = 0; this.qRate = 0;   // turn speed measured from orientation changes (unit-proof)
-    this.ptrS = [0, 0];
-    this.steerS = 0; this.leanS = 0;   // smoothed, shaped steering / lean sent to the TV
-    this.touch = null;        // touch-gamepad overrides ({px,py,steer,lean,rot}) when the player picks Touch
-    this.flip = false;        // left-handed etc. not needed yet
-    this.lin = [0, 0, 0];     // device frame, m/s^2, gravity removed
-    this.accG = [0, 0, 9.81]; // device frame incl. gravity
-    this.gLP = [0, 0, 9.81];
-    this.rr = [0, 0, 0];      // rotation rate deg/s (alpha=z, beta=x, gamma=y)
-    this.rotMag = 0; this.linMag = 0; this.energy = 0;
-    this.buttons = 0;
-    this.seq = 0;
+    this.q = [0, 0, 0, 1]; this.q0 = [0, 0, 0, 1];
+    this.fr = { r: [1, 0, 0], u: [0, 0, 1], f: [0, 1, 0], n: [0, 0, -1] };   // right, up, toward the TV, into the screen (at Centre)
+    this.set = false; this.grip = 'aim';
+    this.gotOrient = false; this.gotMotion = false; this.hz = 0; this.lastEvt = 0;
+    this.sens = 1;                      // Steady .75 · Normal 1 · Quick 1.35
+    this.tune = { ...DEFAULT_TUNE };
+    this.w = .5; this.eT = .01; this.eR = .01;       // learned: 1 = this player turns, 0 = this player tilts
+    this.off = [0, 0]; this.last = null;             // pointer offset built up when you push past the edge
+    this.touch = null; this.hist = []; this.lastF = null;
+    this.om = [0, 0, 0];                // angular velocity, world frame, deg/s
+    this.rate = 0; this.tip = [0, 0, 0];
+    this.lin = [0, 0, 0]; this.gLP = null; this.linMag = 0; this.energy = 0;
+    this.buttons = 0; this.seq = 0;
     this.listeners = new Set();
-    this.exercise = null; this.reps = 0;
-    this._g = { sw: { on: false, t0: 0, peak: 0, f0: null, sent: false, low: 0, last: 0 }, fl: { peak: 0, vec: null, last: 0 }, ff: { t: 0, last: 0 }, sh: { last: 0 }, spin: { acc: 0, t: 0, last: 0 } };
-    this._rep = {};
+    this.wants = null;                  // which gestures the current game listens for (null = all)
+    this.g = { sw: { on: false, t0: 0, tf: -999, last: -999, peak: 0, dir: null, sent: false }, fl: { on: false, t0: 0, sent: false, v: [0, 0, 0], peak: 0, low: 0, last: -999, dir: '' }, sh: { n: 0, t: 0, dir: null, last: -999 }, sup: -999 };
     this.d = this.derive();
-    this._onOrient = (e) => this.onOrient(e);
-    this._onMotion = (e) => this.onMotion(e);
+    this._onOrient = (e) => this.onOrient(e); this._onMotion = (e) => this.onMotion(e);
   }
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  emit(ev) { for (const f of this.listeners) f(ev); }
+  emit(ev) { if (ev.e === 'swing' || ev.e === 'flick') { const [x, y] = this.aimBefore(); ev.ax = +x.toFixed(3); ev.ay = +y.toFixed(3); } for (const f of this.listeners) f(ev); }
+  want(id) { return !this.wants || this.wants.includes(id); }
 
   async start() {
-    // iOS needs a permission prompt; Android Chrome grants it silently.
     try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) { /* ignore */ }
     try { if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) { /* ignore */ }
-    addEventListener('deviceorientation', this._onOrient);
-    addEventListener('devicemotion', this._onMotion);
+    this.stop();
+    addEventListener('deviceorientation', this._onOrient); addEventListener('devicemotion', this._onMotion);
   }
   stop() { removeEventListener('deviceorientation', this._onOrient); removeEventListener('devicemotion', this._onMotion); }
+  /** true while sensor readings keep arriving */
+  alive(now = performance.now()) { return this.gotOrient && now - this.lastEvt < 700; }
 
   /* ------------------------------------------------------------ sensors */
   onOrient(e) {
     if (e.alpha == null && e.beta == null) return;
-    this.gotOrient = true;
-    const q = eulerQuat(e.alpha || 0, e.beta || 0, e.gamma || 0), t = performance.now();
-    if (this.qPrev) {
-      const dot = Math.abs(q[0] * this.qPrev[0] + q[1] * this.qPrev[1] + q[2] * this.qPrev[2] + q[3] * this.qPrev[3]);
-      const dt = Math.max(8, t - this.qT) / 1000, ang = 2 * Math.acos(Math.min(1, dot)) / DEG / dt;
-      this.qRate = this.qRate * .4 + Math.min(2500, ang) * .6;
-    }
-    this.qPrev = q; this.qT = t; this.q = q;
-    if (!this.tv.set) this.center(true);
-    this.d = this.derive();
+    this.sample(eulerQuat(e.alpha || 0, e.beta || 0, e.gamma || 0), e.timeStamp > 0 ? e.timeStamp : performance.now());
   }
-  /** Simulator / tests: set orientation directly. */
-  setQuat(q) { this.gotOrient = true; this.q = q; this.d = this.derive(); }
+  /** one orientation reading at time t (ms). Also the entry point for the tests and the simulator. */
+  sample(q, t) {
+    if (this.gotOrient) {
+      const dt = (t - this.lastS) / 1000;
+      if (dt < .003) { this.q = q; return; }
+      if (dt < .2) {
+        const rv = rotVec(q, this.q), k = .6;
+        for (let i = 0; i < 3; i++) this.om[i] += (clamp(rv[i] / dt, -3000, 3000) - this.om[i]) * k;
+        this.hz += (1 / dt - this.hz) * .05;
+      } else this.om = [0, 0, 0];
+    }
+    this.gotOrient = true; this.q = q; this.lastS = t; this.lastEvt = performance.now();
+    if (!this.set) this.center(this.grip, true);
+    // how fast the tip of the phone moves (twisting about its own length does not count as a swing)
+    const top = rot(q, [0, 1, 0]), along = dot3(this.om, top);
+    const across = [this.om[0] - top[0] * along, this.om[1] - top[1] * along, this.om[2] - top[2] * along];
+    this.rate = len3(across); this.tip = cross(this.om, top); this.twist = along;
+    this.d = this.derive();
+    this.hist.push([t, this.d.px, this.d.py, this.rate]); if (this.hist.length > 60) this.hist.shift();
+    if (!this.touch) this.detectSwing(t);
+    this.onSample && this.onSample(t);
+  }
+  setQuat(q) { this.gotOrient = true; this.q = q; this.lastS = this.lastEvt = performance.now(); this.d = this.derive(); }
 
   onMotion(e) {
-    const now = performance.now();
-    const ag = e.accelerationIncludingGravity, a = e.acceleration, r = e.rotationRate;
-    if (ag && ag.x != null) {
-      this.gotMotion = true;
-      this.accG = [ag.x, ag.y, ag.z];
-      for (let i = 0; i < 3; i++) this.gLP[i] += (this.accG[i] - this.gLP[i]) * 0.12;
+    const ag = e.accelerationIncludingGravity, a = e.acceleration; let lin = null;
+    if (a && a.x != null) lin = [a.x, a.y, a.z];
+    else if (ag && ag.x != null) {
+      if (!this.gLP) this.gLP = [ag.x, ag.y, ag.z];
+      const g = [ag.x, ag.y, ag.z]; for (let i = 0; i < 3; i++) this.gLP[i] += (g[i] - this.gLP[i]) * .08;
+      lin = [g[0] - this.gLP[0], g[1] - this.gLP[1], g[2] - this.gLP[2]];
     }
-    if (a && a.x != null) this.lin = [a.x, a.y, a.z];
-    else if (ag && ag.x != null) this.lin = [this.accG[0] - this.gLP[0], this.accG[1] - this.gLP[1], this.accG[2] - this.gLP[2]];
-    if (r && r.alpha != null) this.rr = [r.alpha, r.beta, r.gamma];
-    const gyro = Math.hypot(this.rr[0], this.rr[1], this.rr[2]);
-    this.rotMag = Math.max(gyro < 40 && this.qRate > 120 ? 0 : gyro, this.qRate);   // some phones report rad/s: fall back to orientation speed
-    this.linMag = Math.hypot(this.lin[0], this.lin[1], this.lin[2]);
-    this.energy = this.energy * 0.92 + this.linMag * 0.08;
-    this.detect(now);
+    if (lin) this.accel(lin, e.timeStamp > 0 ? e.timeStamp : performance.now());
+  }
+  /** one linear-acceleration reading (phone axes, m/s², gravity removed) */
+  accel(lin, t) {
+    this.gotMotion = true; this.lin = lin; this.linMag = len3(lin);
+    this.energy += (this.linMag - this.energy) * .1;
+    if (!this.touch) this.detectAccel(t);
   }
 
-  /** World vector -> TV frame (x right, y up, z toward the player), using the heading fixed at Centre. */
-  toTV(v) {
-    const sy = Math.sin(this.tv.yaw), cy = Math.cos(this.tv.yaw);
-    const fwd = v[0] * sy + v[1] * cy, right = v[0] * cy - v[1] * sy;
-    return [right, v[2], -fwd];
-  }
+  /* ------------------------------------------------------------ aim, steering */
+  toTV(v) { const F = this.fr; return [dot3(v, F.r), v[2], -dot3(v, F.f)]; }
 
-  /** How far the phone is tilted to the side for the current grip (radians, right = positive). */
-  sideTilt(q, up, xW, zW) {
-    if (this.tv.axis === 'top') return Math.atan2(-xW[2], zW[2]);            // remote / flat grip: roll about the phone's top
-    return Math.atan2(-up[0], up[1]);                                         // upright grip: lean left/right in the screen plane
-  }
-
-  /** Everything the games need, derived from the orientation and the calibration. */
   derive() {
-    const q = this.q, T = this.touch;
-    const fW = rot(q, [0, 1, 0]), xW = rot(q, [1, 0, 0]), zW = rot(q, [0, 0, 1]);
-    const up = rot(conj(q), [0, 0, 1]);
-    // the phone's top, in TV space: the blade direction in Blade Storm (upright phone = blade straight up)
-    let f3 = this.toTV(fW);
-    // aim: the phone axis that points at the TV (the top for a remote grip, the back for an upright grip)
-    const aW = this.tv.axis === 'top' ? fW : rot(q, [0, 0, -1]);
-    const a = this.toTV(aW);
-    const yawRel = Math.atan2(a[0], -a[2]), pitchRel = Math.asin(clamp(a[1], -1, 1)) - this.tv.pitch0;
-    // sideways also counts as TILTING the phone left/right (rolling it), not only turning it: that is what most
-    // people do, and gravity measures it on every phone. Flat/remote grip: roll about the top; upright: lean in the screen plane.
-    const sideRaw = this.sideTilt(q, up, xW, zW);
-    const sideRel = wrap(sideRaw - this.tv.side0);
-    const RX = 30 * DEG / this.sens, RR = 28 * DEG / this.sens, RY = 20 * DEG / this.sens;   // movement needed to reach the edge
-    let px = clamp(yawRel / RX + sideRel / RR, -1.6, 1.6), py = clamp(pitchRel / RY, -1.6, 1.6);
-    // light smoothing on the phone (the TV smooths again): removes hand shake without adding lag to real moves
-    const k = Math.min(1, .35 + Math.hypot(px - this.ptrS[0], py - this.ptrS[1]) * 3);
-    this.ptrS[0] += (px - this.ptrS[0]) * k; this.ptrS[1] += (py - this.ptrS[1]) * k;
-    px = this.ptrS[0]; py = this.ptrS[1];
-    if (T) {
-      px = T.px; py = T.py;
-      // touch: a sword that leans left/right and forward/back with your finger
-      const v = [px * 1.1, 1, -.35 - Math.max(0, py) * .6], L = Math.hypot(...v); f3 = [v[0] / L, v[1] / L, v[2] / L];
+    const F = this.fr, T = this.touch, U = this.tune, rv = rotVec(this.q, this.q0);
+    const turn = -rv[2], tilt = dot3(rv, F.f), lift = dot3(rv, F.r);
+    let x, y = lift / U.V * this.sens;
+    if (U.d) x = (turn * U.d[0] + tilt * U.d[1]) / U.H * this.sens;
+    else {
+      // learn from the movement itself: only while moving, so a still hand never shifts the pointer
+      if (this.last) {
+        const a = turn - this.last[0], b = tilt - this.last[1];
+        const m = Math.min(1, (Math.abs(a) + Math.abs(b)) / 60);
+        this.eT += (a * a - this.eT * m * 2.2); this.eR += (b * b - this.eR * m * 2.2);
+        const s = clamp((this.eT / Math.max(1e-6, this.eT + this.eR) - .3) / .4, 0, 1);
+        this.w += (s * s * (3 - 2 * s) - this.w) * Math.min(1, m * 1.6);
+      }
+      x = (turn / U.H * this.w + tilt / U.H * (1 - this.w)) / Math.max(this.w, 1 - this.w) * this.sens;
     }
-    const roll = T && T.roll != null ? T.roll : Math.atan2(-xW[2], zW[2]);
-    // steering wheel: rotation of the phone in the plane of its screen, measured from the player's own neutral grip.
-    // Dead zone 3 deg, full lock at 38 deg. When the screen faces the sky the reading is unreliable: hold the last value.
-    const flatness = Math.hypot(up[0], up[1]);
-    const raw = flatness > .25 ? Math.atan2(-up[0], up[1]) : (this._raw != null ? this._raw : Math.PI / 2);
-    this._raw = raw;
-    const side = Math.abs(wrap(raw - Math.PI / 2)) < Math.abs(wrap(raw + Math.PI / 2)) ? Math.PI / 2 : -Math.PI / 2;
-    const neutral = this.cal.steer != null && Math.abs(wrap(this.cal.steer - side)) < 40 * DEG ? this.cal.steer : side;
-    const shape = (x, dzDeg, fullDeg, max) => { const sg = Math.sign(x), m = Math.max(0, Math.abs(x) - dzDeg * DEG) / ((fullDeg - dzDeg) * DEG); return sg * Math.min(max, .45 * m + .55 * m * m); };
-    const steer = T && T.steer != null ? T.steer : shape(wrap(raw - neutral), 3, 38, 1.1);
-    const lean = T && T.lean != null ? T.lean : shape(Math.asin(clamp(up[2], -1, 1)) - this.cal.lean, 4, 34, .95);
-    this.steerS += (steer - this.steerS) * .5; this.leanS += (lean - this.leanS) * .4;
-    const yaw = Math.atan2(fW[0], fW[1]), pitch = Math.asin(clamp(fW[2], -1, 1));
-    return { fW, yaw, pitch, yawRel, pitchRel, f3, px, py, roll, steer: this.steerS, lean: this.leanS, up, rawSteer: raw };
+    this.last = [turn, tilt];
+    // pushing past the edge drags the centre along, so coming back responds at once (as on a TV air remote)
+    const E = 1.12;
+    let px = x - this.off[0], py = y - this.off[1];
+    if (px > E) { this.off[0] += px - E; px = E; } else if (px < -E) { this.off[0] += px + E; px = -E; }
+    if (py > E) { this.off[1] += py - E; py = E; } else if (py < -E) { this.off[1] += py + E; py = -E; }
+    // ...and the dragged centre finds its way home while you move, so small drifts correct themselves
+    const mv = this.lp ? Math.min(.2, Math.hypot(px - this.lp[0], py - this.lp[1])) : 0;
+    this.off[0] *= 1 - mv * .12; this.off[1] *= 1 - mv * .12; this.lp = [px, py];
+    // steering wheel: rotation about the line through the screen, 2.5° of rest zone
+    const wheel = (a, dz, full, max) => { const m = Math.max(0, Math.abs(a) - dz) / (full - dz); return Math.sign(a) * Math.min(max, .7 * m + .3 * m * m); };
+    let steer = wheel(dot3(rv, F.n), 2.5, U.wheel / this.sens, 1.1), lean = wheel(-lift, 3, 30 / this.sens, .95), roll = tilt * DEG;
+    let f3 = this.toTV(rot(this.q, [0, 1, 0])), rate = this.rate;
+    if (T) {
+      px = T.px; py = T.py; if (T.steer != null) steer = T.steer; if (T.lean != null) lean = T.lean; if (T.roll != null) roll = T.roll; if (T.rot != null) rate = T.rot;
+      const v = [px * 1.1, 1, -.35 - Math.max(0, py) * .6], L = len3(v); f3 = v.map((c) => c / L);
+    }
+    return { px, py, steer, lean, roll, turn, tilt, lift, f3, rate, up: rot(conj(this.q), [0, 0, 1]) };
   }
 
-  /** "Centre": the way the phone points now becomes straight at the TV. Works for any grip: if the phone's top is
-      level-ish (remote grip) the top is the aiming axis; if the phone is upright (sword grip) its back is. */
-  center(quiet = false) {
-    const q = this.q, top = rot(q, [0, 1, 0]), back = rot(q, [0, 0, -1]);
-    const ht = Math.hypot(top[0], top[1]), hb = Math.hypot(back[0], back[1]);
-    const ax = ht >= hb ? top : back;
-    this.tv.axis = ht >= hb ? 'top' : 'back';
-    this.tv.yaw = Math.atan2(ax[0], ax[1]); this.tv.set = true;
-    this.tv.pitch0 = clamp(Math.asin(clamp(ax[2], -1, 1)), -35 * DEG, 35 * DEG);
-    const up = rot(conj(q), [0, 0, 1]);
-    this.tv.side0 = this.sideTilt(q, up, rot(q, [1, 0, 0]), rot(q, [0, 0, 1]));
-    this.cal.lean = Math.asin(clamp(up[2], -1, 1));
-    // held like a wheel (landscape, within 40 deg of level): this exact grip becomes straight ahead
-    if (Math.hypot(up[0], up[1]) > .6) { const raw = Math.atan2(-up[0], up[1]); if (Math.min(Math.abs(wrap(raw - Math.PI / 2)), Math.abs(wrap(raw + Math.PI / 2))) < 40 * DEG) this.cal.steer = raw; }
-    this.ptrS = [0, 0]; this.steerS = 0; this.leanS = 0;
+  /** "Centre": the way you hold the phone now means "straight at the middle of the TV". Any grip works. */
+  center(grip = this.grip, quiet = false) {
+    this.grip = grip; const q = this.q, back = rot(q, [0, 0, -1]);
+    let edge = rot(q, [0, 1, 0]);                                     // the edge of the phone that points away from you
+    if (grip === 'wheel') { const x = rot(q, [1, 0, 0]); const s = Math.abs(x[2]) > .1 ? Math.sign(x[2]) : (this.landSign || 1); edge = x.map((c) => c * s); }
+    let f = [edge[0] + back[0], edge[1] + back[1]], L = Math.hypot(f[0], f[1]);
+    if (L < .2) { f = [this.fr.f[0], this.fr.f[1]]; L = 1; }
+    f = [f[0] / L, f[1] / L];
+    this.fr = { f: [f[0], f[1], 0], r: [f[1], -f[0], 0], u: [0, 0, 1], n: back };
+    this.q0 = q.slice(); this.set = true; this.off = [0, 0]; this.last = null; this.lp = null;
     this.d = this.derive();
     if (!quiet) this.emit({ e: 'cal' });
   }
 
   packet() {
-    this.d = this.derive();
-    const d = this.d, b = new Float32Array(PK_LEN);
+    const d = this.d = this.derive(), b = new Float32Array(PK_LEN);
     b[PK.SEQ] = ++this.seq; b[PK.BTN] = this.buttons;
     b[PK.FX] = d.f3[0]; b[PK.FY] = d.f3[1]; b[PK.FZ] = d.f3[2];
     b[PK.PX] = d.px; b[PK.PY] = d.py; b[PK.ROLL] = d.roll; b[PK.STEER] = d.steer; b[PK.LEAN] = d.lean;
     b[PK.UX] = d.up[0]; b[PK.UY] = d.up[1]; b[PK.UZ] = d.up[2];
-    b[PK.ROT] = this.touch && this.touch.rot != null ? this.touch.rot : this.rotMag; b[PK.LIN] = this.linMag; b[PK.EN] = this.energy;
+    b[PK.ROT] = d.rate; b[PK.LIN] = this.linMag; b[PK.EN] = this.energy;
     return b.buffer;
   }
 
   /* ------------------------------------------------------------ gestures */
-  detect(now) {
-    if (this.touch) return;          // touch controls fire their own gestures; ignore the hand's movement
-    const G = this._g, d = this.d;
-    // Swing: fast rotation. Fired ~70 ms in, with the direction the blade tip has moved.
-    const sw = G.sw;
-    if (!sw.on) {
-      if (this.rotMag > 230 && now - sw.last > 140) { sw.on = true; sw.t0 = now; sw.peak = this.rotMag; sw.f0 = d.f3.slice(); sw.sent = false; sw.low = 0; }
-    } else {
-      sw.peak = Math.max(sw.peak, this.rotMag);
-      if (!sw.sent && now - sw.t0 > 65) {
-        sw.sent = true;
-        const dx = d.f3[0] - sw.f0[0], dy = d.f3[1] - sw.f0[1];
-        this.emit({ e: 'swing', dx: +dx.toFixed(3), dy: +dy.toFixed(3), spd: Math.round(sw.peak) });
-      }
-      if (this.rotMag < 110) { if (!sw.low) sw.low = now; else if (now - sw.low > 60) { sw.on = false; sw.last = now; if (sw.sent) this.emit({ e: 'swingEnd', spd: Math.round(sw.peak) }); } } else sw.low = 0;
-      if (now - sw.t0 > 1500) { sw.on = false; sw.last = now; }
+  /* Swing: the tip of the phone moves fast. Fires within ~30 ms; a quick back-and-forth counts as separate swings. */
+  detectSwing(t) {
+    const S = this.g.sw, thr = this.tune.swing / Math.sqrt(this.sens), r = this.rate;
+    const v = [dot3(this.tip, this.fr.r), this.tip[2]], L = Math.hypot(v[0], v[1]) || 1, dir = [v[0] / L, v[1] / L];
+    if (!S.on) {
+      if (r < thr || t - S.last < 60) return;
+      S.on = true; S.t0 = t; S.peak = r; S.sent = false;
     }
-    // Flick / punch: a burst of linear acceleration; direction measured in TV space.
-    const fl = G.fl;
-    const aW = rot(this.q, this.lin);
-    const cy = Math.cos(this.cal.yaw), sy = Math.sin(this.cal.yaw);
-    const fwd = aW[0] * sy + aW[1] * cy, right = aW[0] * cy - aW[1] * sy, upA = aW[2];
-    if (this.linMag > 12 && now - fl.last > 380) {
-      if (this.linMag > fl.peak) { fl.peak = this.linMag; fl.vec = [fwd, right, upA]; }
-    } else if (fl.peak > 0 && (this.linMag < fl.peak * 0.7 || now - fl.last > 900)) {
-      const [f, r, u] = fl.vec, af = Math.abs(f), ar = Math.abs(r), au = Math.abs(u);
-      let dir = af >= ar && af >= au ? (f > 0 ? 'fwd' : 'back') : ar >= au ? (r > 0 ? 'right' : 'left') : (u > 0 ? 'up' : 'down');
-      this.emit({ e: 'flick', dir, g: +(fl.peak / 9.81).toFixed(2) });
-      if (this.exercise === 'punch' && dir === 'fwd') this.extRep(now);
-      fl.peak = 0; fl.last = now;
+    S.peak = Math.max(S.peak, r);
+    const turnBack = S.sent && S.dir && dir[0] * S.dir[0] + dir[1] * S.dir[1] < -.3 && r > thr && t - S.tf > 110;
+    if ((!S.sent && (t - S.t0 >= 26 || r > thr * 1.5)) || turnBack) {
+      S.sent = true; S.tf = t; S.dir = dir; if (turnBack) S.peak = r;
+      this.fireSwing(dir, r, t);
     }
-    // Jump: a short free fall (the whole body and the phone in the air together).
-    const ff = G.ff, gMag = Math.hypot(this.accG[0], this.accG[1], this.accG[2]);
-    if (this.gotMotion && gMag < 3.2) { if (!ff.t) ff.t = now; else if (now - ff.t > 70 && now - ff.last > 550) { ff.last = now; this.emit({ e: 'jump' }); if (this.exercise === 'jump') this.extRep(now); } } else ff.t = 0;
-    // Shake
-    const sh = G.sh;
-    if (this.energy > 8.5 && now - sh.last > 600) { sh.last = now; this.emit({ e: 'shake', en: +this.energy.toFixed(1) }); }
-    // Spin: turning the whole body around (rotation about the world vertical axis).
-    const sp = G.spin;
-    const wz = rot(this.q, [this.rr[1], this.rr[2], this.rr[0]])[2]; // rotationRate is (alpha=z, beta=x, gamma=y)
-    const dt = sp.t ? Math.min(0.05, (now - sp.t) / 1000) : 0; sp.t = now;
-    sp.acc = sp.acc * Math.pow(0.35, dt) + wz * dt; // leaks away over ~1 s
-    if (Math.abs(sp.acc) > 250 && now - sp.last > 1200) { sp.last = now; sp.acc = 0; this.emit({ e: 'spin' }); }
-    if (this.exercise) this.countRep(now, upA, d);
+    if (r < thr * .5) { S.on = false; S.last = t; if (S.sent) this.emit({ e: 'swingEnd', spd: Math.round(S.peak) }); }
+  }
+  fireSwing(dir, r, t) {
+    // one move, one action: a mostly-upward flick is "up" when the game listens for it, otherwise it is a swing
+    const upish = dir[1] > .72, downish = dir[1] < -.72;
+    if (this.wants) {
+      if (upish && this.want('up')) return this.flick('up', clamp(r / 190, 1, 5), t);
+      if (downish && this.want('down')) return this.flick('down', clamp(r / 190, 1, 5), t);
+      if (downish && this.want('throw')) return this.flick('fwd', clamp(r / 210, 1, 5), t);
+      if (!this.want('swing') || t < this.g.sup) return;
+    }
+    this.emit({ e: 'swing', dx: +dir[0].toFixed(3), dy: +dir[1].toFixed(3), spd: Math.round(r) });
+  }
+  flick(dir, g, t) {
+    if (t < this.g.sup) return;
+    if (this.lastF && OPP[dir] === this.lastF.dir && t - this.lastF.t < 480) return;     // your hand coming back is not a second move
+    this.lastF = { dir, t }; this.g.sup = t + 200; this.emit({ e: 'flick', dir, g: +g.toFixed(2) });
+  }
+  /** where you were aiming just before the current quick move began (so a throw or a tap never spoils the aim) */
+  aimBefore(ms = 0) {
+    const h = this.hist, t = this.lastS || 0; if (!h.length) return [this.d.px, this.d.py];
+    if (ms) { for (let i = h.length - 1; i >= 0; i--) if (t - h[i][0] >= ms) return [h[i][1], h[i][2]]; return [h[0][1], h[0][2]]; }
+    for (let i = h.length - 1; i >= 0; i--) if (h[i][3] < 45 && t - h[i][0] < 520) return [h[i][1], h[i][2]];
+    return this.aimBefore(170);
   }
 
-  /* ------------------------------------------------------------ exercise reps */
-  extRep(now) { this.reps++; this._rep.last = now; this.emit({ e: 'rep', ex: this.exercise, n: this.reps }); }
-  setExercise(ex) { this.exercise = ex || null; this.reps = 0; this._rep = { st: 0, t: 0, last: 0, a: 0, side: 0 }; }
-  countRep(now, upA, d) {
-    const R = this._rep; R.a += (upA - R.a) * 0.22;
-    const rep = () => { this.reps++; R.last = now; this.emit({ e: 'rep', ex: this.exercise, n: this.reps }); };
-    switch (this.exercise) {
-      case 'squat': { // down-accel, then up (long), then top braking
-        const a = R.a; if (R.st && now - R.t > 3500) R.st = 0;
-        if (R.st === 0 && a < -0.9) { R.st = 1; R.t = now; }
-        else if (R.st === 1 && a > 0.9) R.st = 2;
-        else if (R.st === 2 && a < -0.7) { R.st = 3; if (now - R.last > 700) rep(); }
-        else if (R.st === 3 && Math.abs(a) < 0.35) R.st = 0;
-        break;
+  /* Punch / throw / shove: a burst of speed. The direction is the way the hand has started to move (the sum of the
+     first milliseconds), never the braking at the end, which is often the stronger half. */
+  detectAccel(t) {
+    const S = this.g.fl, aW = rot(this.q, this.lin), a = [dot3(aW, this.fr.r), aW[2], dot3(aW, this.fr.f)], m = this.linMag, thr = this.tune.punch / Math.sqrt(this.sens);
+    const dt = clamp((t - (this.lastA || t)) / 1000, .004, .04); this.lastA = t;
+    if (!S.on) { if (m > 4 && t - S.last > 90) { S.on = true; S.t0 = t; S.v = [0, 0, 0]; S.sent = false; S.peak = 0; S.low = 0; } }
+    if (S.on) {
+      if (!S.sent && dot3(a, S.v) < 0 && m > 4) { S.v = [0, 0, 0]; S.t0 = t; }     // the wind-up ended: the real move starts here
+      for (let i = 0; i < 3; i++) S.v[i] += a[i] * dt;
+      if (S.sent) S.peak = Math.max(S.peak, m);
+      if (!S.sent && m > thr && (t - S.t0 >= 14 || m > thr * 1.6)) {
+        const L = len3(S.v) || 1, D = { right: S.v[0] / L, left: -S.v[0] / L, up: S.v[1] / L, down: -S.v[1] / L, fwd: S.v[2] / L * 1.15, back: -S.v[2] / L };
+        let best = '', bv = .55; for (const k in D) if (this.want(k === 'fwd' && this.wants && this.wants.includes('throw') ? 'throw' : k) && D[k] > bv) { bv = D[k]; best = k; }
+        if (best && t >= this.g.sup) { S.sent = true; S.peak = m; S.dir = best; this.flick(best, m / 9.81 * 1.15, t); }
       }
-      case 'jack': { // arm from down to overhead and back: the phone flips end over end
-        const uy = d.up[1]; const s = uy > 0.45 ? 1 : uy < -0.45 ? -1 : 0;
-        if (s && s !== R.side) { if (R.side) { R.half = (R.half || 0) + 1; if (R.half % 2 === 0 && now - R.last > 450) rep(); } R.side = s; }
-        break;
-      }
-      case 'jump': break; // counted from jump events (see main)
-      case 'knees': { const a = R.a; if (R.st === 0 && a > 3.2 && now - R.last > 260) { R.st = 1; rep(); } else if (R.st === 1 && a < 0.5) R.st = 0; break; }
-      case 'punch': break; // counted from flick 'fwd' events
-      default: break;
+      S.low = m < 3.2 ? (S.low || t) : 0;
+      if ((S.low && t - S.low > 45) || t - S.t0 > 420) { S.on = false; S.last = t; if (S.sent) this.emit({ e: 'flickEnd', dir: S.dir, g: +(S.peak / 9.81).toFixed(2) }); }
+    }
+    // shake: three quick changes of direction
+    const H = this.g.sh;
+    if (m > 6.5 && this.want('shake')) {
+      if (!H.dir || t - H.t > 420) { H.dir = a; H.n = 1; H.t = t; }
+      else if (dot3(a, H.dir) < -.3 * m * len3(H.dir)) { H.dir = a; H.n++; H.t = t; if (H.n >= 4 && t - H.last > 450) { H.last = t; H.n = 1; this.emit({ e: 'shake', en: +m.toFixed(1) }); } }
     }
   }
+
+  /* ------------------------------------------------------------ the 15-second setup */
+  /** Work out this player's own aim from a recording of [turn, tilt] while they swept across the TV. */
+  static fitSweep(pts) {
+    if (pts.length < 20) return null;
+    const mx = pts.reduce((s, p) => s + p[0], 0) / pts.length, my = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    let a = 0, b = 0, c = 0; for (const [x, y] of pts) { a += (x - mx) ** 2; b += (x - mx) * (y - my); c += (y - my) ** 2; }
+    const th = .5 * Math.atan2(2 * b, a - c); let d = [Math.cos(th), Math.sin(th)];
+    if ((Math.abs(d[0]) > Math.abs(d[1]) ? d[0] : d[1]) < 0) d = [-d[0], -d[1]];
+    const s = pts.map((p) => p[0] * d[0] + p[1] * d[1]).sort((p, q) => p - q), lo = s[Math.floor(s.length * .04)], hi = s[Math.floor(s.length * .96)];
+    const half = (hi - lo) / 2; if (half < 7) return null;
+    return { d, H: clamp(half * .8, 9, 42) };
+  }
+  static fitLift(v) { const s = v.slice().sort((p, q) => p - q), half = (s[Math.floor(s.length * .96)] - s[Math.floor(s.length * .04)]) / 2; return half < 5 ? null : clamp(half * .8, 7, 32); }
 }

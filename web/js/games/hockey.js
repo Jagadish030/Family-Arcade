@@ -1,141 +1,74 @@
-/* Glide Hockey: air hockey. Point at your half to move your mallet; move fast through the puck to hit hard.
-   1 player = against the computer, 2 = head to head, 3-4 = teams (each player owns a lane of their half).
-   First to 7 · 2 Minutes · Chaos (three pucks, first to 10). */
-import { C, W, H, uiText, letter, drawMark, keyCircle, roundRect, arena } from '../tv/fx2d.js';
+/* Glide Hockey: an air table in an arena. Your mallet follows the phone; go fast through the puck to hit hard, brush it
+   sideways and it curves. The POWER bar fills as you play: arm it and the next hit burns.
+   1 player meets the computer, 2 head to head, 3-4 two against two. First to 7 · 2 Minutes · Chaos (three pucks). */
+import { THREE, glowSprite } from '../tv/stage3d.js';
+import { V, mat, mesh, still, canvasTex, finish, glowOf, crowd, streak } from '../tv/kit.js';
 import { clamp, rand } from '../core/util.js';
 
-const T = { x: 150, y: 150, w: 1620, h: 840 };          // playing surface
-const GOAL = 300, RM = 58, RP = 36;
+const TW = 16.2, TH = 8.6, GOAL = 3, RM = .6, RP = .38; // table units; speeds are units a second
 
 export default async function create(ctx) {
-  const cv = ctx.canvas2d(), ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode;
-  const chaos = mode === 'chaos', timed = mode === 'timed', target = chaos ? 10 : 7;
-  // teams
-  const left = [], right = [];
-  ps.forEach((p, i) => ((i % 2 === 0) ? left : right).push(p));
-  const cpu = right.length === 0;
-  const mallets = [];
-  const mk = (p, side, lane, lanes) => ({ p, side, lane, lanes, x: side ? T.x + T.w * .82 : T.x + T.w * .18, y: T.y + T.h * (lanes > 1 ? (lane ? .72 : .28) : .5), vx: 0, vy: 0, hits: 0 });
-  left.forEach((p, i) => mallets.push(mk(p, 0, i, left.length)));
-  right.forEach((p, i) => mallets.push(mk(p, 1, i, right.length)));
-  if (cpu) mallets.push(mk(null, 1, 0, 1));
-  const score = [0, 0];
-  const pucks = Array.from({ length: chaos ? 3 : 1 }, (_, i) => ({ x: T.x + T.w / 2, y: T.y + T.h * (chaos ? .25 + i * .25 : .5), vx: 0, vy: 0, live: true, wait: 0 }));
-  let time = timed ? 120 : 0, started = false, over = false, freeze = 0;
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode, chaos = mode === 'chaos', timed = mode === 'timed', target = chaos ? 10 : 7;
+  const st = ctx.stage3d({ fov: 41, bg: 0x0a1020, fogNear: 30, fogFar: 70, hdr: 'night', shadows: 11 }), { scene, camera } = st, eye = V(0, 13.6, 10.6), look = V(0, -.2, -.75); camera.position.copy(eye); camera.lookAt(look); st.recOn = true; st.sun.position.set(-4, 16, 5); st.sun.intensity = 2.6;
+  const sides = [[], []]; ps.forEach((p, i) => sides[ctx.team === 'teams' ? ctx.teamOf(p) : i % 2].push(p)); if (!sides[0].length) sides.reverse(); const cpu = !sides[1].length, solo = sides.every((s) => s.length < 2), sideHex = [0, 1].map((k) => (sides[k].length === 1 && solo ? '#' + glowOf(sides[k][0]).getHexString() : k ? '#ff7a3a' : '#35b6ff')), nameOf = (k) => (sides[k].length ? sides[k].map((p) => p.name).join(' & ') : 'Computer');
 
-  ctx.hud.players([]); // custom scoreboard drawn on the table
-  ctx.layout(null, { kind: 'buttons', buttons: [], big: 'Point at your half of the table', hint: 'Your mallet follows where the phone points. Tap Centre if it drifts.', touch: { mode: 'slash', label: 'Your finger is the mallet', hint: 'The pad is your half of the table: slide your finger to move' } });
-  const bg = document.createElement('canvas'); bg.width = W; bg.height = H; paintTable(bg.getContext('2d'));
+  /* ---------- table ---------- */
+  const T = still(new THREE.Group()); scene.add(T);
+  const top = canvasTex(1620, 860, (g, w, h) => {
+    const q = g.createLinearGradient(0, 0, w, 0); q.addColorStop(0, '#dfeaf4'); q.addColorStop(.5, '#f6f9fc'); q.addColorStop(1, '#dfeaf4'); g.fillStyle = q; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(20,40,70,.20)'; for (let y = 18; y < h; y += 27) for (let x = 18; x < w; x += 27) { g.beginPath(); g.arc(x, y, 1.7, 0, 7); g.fill(); }
+    const L = (c, lw) => { g.strokeStyle = c; g.lineWidth = lw; }; L('#d2273c', 9); g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke(); L('#d2273c', 7); g.beginPath(); g.arc(w / 2, h / 2, 130, 0, 7); g.stroke(); g.fillStyle = '#d2273c'; g.beginPath(); g.arc(w / 2, h / 2, 14, 0, 7); g.fill(); for (const x of [w * .3, w * .7]) { L('#1c5fc0', 9); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (const s of [0, 1]) { const x = s ? w : 0; g.fillStyle = sideHex[s] + '3a'; g.beginPath(); g.arc(x, h / 2, 185, 0, 7); g.fill(); L(sideHex[s], 7); g.beginPath(); g.arc(x, h / 2, 185, 0, 7); g.stroke(); }
+    g.save(); g.globalAlpha = .1; g.fillStyle = '#0b2348'; g.font = '700 250px Teko'; g.textAlign = 'center'; g.fillText('FA', w * .31, h * .6); g.fillText('FA', w * .69, h * .6); g.restore();
+  });
+  const ice = mesh(new THREE.BoxGeometry(TW, .3, TH), [mat(0x1a2030), mat(0x1a2030), new THREE.MeshPhysicalMaterial({ map: top, roughness: .16, clearcoat: 1, clearcoatRoughness: .06 }), mat(0x1a2030), mat(0x1a2030), mat(0x1a2030)], 0, -.15, 0, T); ice.castShadow = false;
+  const rail = new THREE.MeshPhysicalMaterial({ color: 0x10151f, roughness: .25, metalness: .4, clearcoat: 1 }), led = [0, 1].map((k) => new THREE.MeshStandardMaterial({ color: sideHex[k], emissive: sideHex[k], emissiveIntensity: 1.6 }));
+  for (const z of [-1, 1]) { mesh(new THREE.BoxGeometry(TW + 1.1, .75, .55), rail, 0, 0, z * (TH / 2 + .275), T); for (const s of [-1, 1]) mesh(new THREE.BoxGeometry(TW / 2, .07, .07), led[s < 0 ? 0 : 1], s * TW / 4, .39, z * (TH / 2 + .1), T, false); }
+  for (const s of [-1, 1]) { const L = (TH - GOAL) / 2; for (const z of [-1, 1]) { mesh(new THREE.BoxGeometry(.55, .75, L), rail, s * (TW / 2 + .275), 0, z * (GOAL / 2 + L / 2), T); mesh(new THREE.BoxGeometry(.07, .07, L), led[s < 0 ? 0 : 1], s * (TW / 2 + .1), .39, z * (GOAL / 2 + L / 2), T, false); } mesh(new THREE.BoxGeometry(.5, .2, GOAL), mat(0x04060a, .9), s * (TW / 2 + .28), -.25, 0, T); mesh(new THREE.BoxGeometry(.12, .12, GOAL), led[s < 0 ? 0 : 1], s * (TW / 2 + .56), .34, 0, T, false); }
+  mesh(new THREE.BoxGeometry(TW + .4, 1.4, TH + .4), mat(0x0d1220, .5, .3), 0, -1.05, 0, T); const floor = mesh(new THREE.PlaneGeometry(90, 60), new THREE.MeshStandardMaterial({ color: 0x0c1322, roughness: .32, metalness: .5 }), 0, -3.2, 0, T); floor.rotation.x = -Math.PI / 2; for (const k of [0, 1]) { const l = new THREE.PointLight(sideHex[k], 70, 16, 1.7); l.position.set((k ? 1 : -1) * 8.4, 2.6, 0); scene.add(l); }
+  const seats = []; for (let r = 0; r < 4; r++) for (let i = -15; i <= 15; i++) seats.push({ x: i * .95 + rand(-.1, .1), y: -2.4 + r * .75, z: -8.6 - r * 1.05 }); const fans = crowd(st, seats);
+  const bc = document.createElement('canvas'); bc.width = 1024; bc.height = 220; const bt = new THREE.CanvasTexture(bc); bt.colorSpace = THREE.SRGBColorSpace; const board = still(new THREE.Mesh(new THREE.PlaneGeometry(9.6, 2.06), new THREE.MeshBasicMaterial({ map: bt, toneMapped: false }))); board.position.set(0, 1.15, -5.7); board.rotation.x = -.62; scene.add(board); const bx = mesh(new THREE.BoxGeometry(9.9, 2.32, .3), mat(0x181d2a, .4, .7), 0, 1, -5.84, T); bx.rotation.x = -.62;
 
-  (async () => {
-    ctx.hud.banner(chaos ? 'Chaos!' : timed ? '2 Minutes' : `First to ${target}`, { sub: cpu ? `${left[0].name} vs the computer` : `${left.map((p) => p.name).join(' & ')} vs ${right.map((p) => p.name).join(' & ')}`, ms: 2200 });
-    await ctx.wait(2.4); await ctx.hud.countdown(3); started = true; A.music.play('action');
-    serve(pucks[0], Math.random() < .5 ? 0 : 1);
-    if (chaos) { serve(pucks[1], 0); serve(pucks[2], 1); }
-  })();
-
-  function serve(pk, toward) { pk.x = T.x + T.w / 2; pk.y = T.y + T.h * rand(.3, .7); const a = rand(-.5, .5); const sp = 380; pk.vx = Math.cos(a) * sp * (toward ? 1 : -1); pk.vy = Math.sin(a) * sp; pk.live = true; pk.wait = 0; }
-
-  function zone(m) {
-    const half = T.w / 2, x0 = m.side ? T.x + half + RM * .2 : T.x + RM, x1 = m.side ? T.x + T.w - RM : T.x + half - RM * .2;
-    const lh = T.h / m.lanes, y0 = T.y + lh * m.lane + RM, y1 = T.y + lh * (m.lane + 1) - RM;
-    return [x0, x1, y0, y1];
+  /* ---------- mallets and pucks ---------- */
+  const lathe = new THREE.LatheGeometry([[0, .16], [.3, .16], [.44, .2], [.58, .16], [.6, .06], [.58, 0], [0, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 40), knob = new THREE.LatheGeometry([[0, .62], [.12, .61], [.17, .54], [.14, .42], [.15, .28], [.24, .16]].map(([x, y]) => new THREE.Vector2(x, y)), 26); const mallets = [], mk = (p, side, lane, lanes) => { const g = new THREE.Group(), m = p ? finish(p) : new THREE.MeshPhysicalMaterial({ color: 0x9aa4b6, roughness: .25, metalness: .8 }); mesh(lathe, m, 0, 0, 0, g); mesh(knob, mat(0x141821, .35), 0, 0, 0, g); mesh(new THREE.TorusGeometry(.5, .025, 8, 40), new THREE.MeshStandardMaterial({ color: sideHex[side], emissive: sideHex[side], emissiveIntensity: 1.2 }), 0, .2, 0, g, false).rotation.x = Math.PI / 2; const fire = glowSprite(0xffa030, 2.4, 0); fire.position.y = .4; g.add(fire); scene.add(g); mallets.push({ p, side, lane, lanes, g, fire, x: (side ? 1 : -1) * TW * .33, y: lanes > 1 ? (lane ? 1 : -1) * TH / 4 : 0, vx: 0, vy: 0, hits: 0, goals: 0, pow: 0, arm: 0, t: 0, saves: 0, aimY: .6 }); }; sides.forEach((l, s) => l.forEach((p, i) => mk(p, s, i, l.length))); if (cpu) mk(null, 1, 0, 1); const mine = new Map(mallets.filter((m) => m.p).map((m) => [m.p, m]));
+  const pucks = Array.from({ length: chaos ? 3 : 1 }, (_, i) => { const g = new THREE.Group(), c = [0xd5162c, 0x1a6fe0, 0xf0b020][i]; mesh(new THREE.CylinderGeometry(RP, RP, .13, 40), new THREE.MeshPhysicalMaterial({ color: c, roughness: .25, clearcoat: 1 }), 0, .075, 0, g); mesh(new THREE.TorusGeometry(RP * .62, .018, 6, 32), mat(0xffffff, .4), 0, .145, 0, g, false).rotation.x = Math.PI / 2; const f = glowSprite(0xff8a2a, 1.8, 0); f.position.y = .3; g.add(f); g.visible = false; scene.add(g); return { g, f, s: streak3(c), x: 0, y: 0, vx: 0, vy: 0, spin: 0, hot: 0, live: false, wait: 9, st: 0, ax: 99, ay: 99, to: i % 2, last: [] }; });
+  function streak3(c) { const s = streak(scene, c, 12); s.rotation.x = -Math.PI / 2; s.position.y = .06; return s; }
+  const score = [0, 0]; let time = timed ? 120 : 0, live = false, over = false, freeze = 0, golden = false, played = 0, last = '', beat = 0;
+  ctx.hud.players([]); ctx.layout(null, { kind: 'buttons', big: 'Your mallet follows the phone', hint: 'Move fast through the puck to hit hard', buttons: [{ id: 'power', label: 'POWER', sub: 'when the bar is full', alt: true }], meter: { label: 'Power', value: 0 }, touch: { mode: 'slash', label: 'Your finger is the mallet', hint: 'The pad is your half of the table: slide your finger to move' } });
+  (async () => { ctx.hud.banner(chaos ? 'Chaos' : timed ? '2 Minutes' : 'First to 7', { sub: `${nameOf(0)} against ${nameOf(1)}`, ms: 2200 }); await ctx.wait(2.4); await ctx.hud.countdown(3); live = true; A.music.play('action'); pucks.forEach((q, i) => ctx.wait(i * .7).then(() => serve(q, i ? i % 2 : +(Math.random() < .5)))); })();
+  function paintBoard() { const t = timed && !golden ? Math.max(0, Math.ceil(time)) : -1, key = `${score}|${t}|${golden}`; if (key === last) return; last = key; const g = bc.getContext('2d'); g.fillStyle = '#05070d'; g.fillRect(0, 0, 1024, 220); g.textBaseline = 'middle'; for (const k of [0, 1]) { g.fillStyle = sideHex[k]; g.fillRect(k ? 1012 : 0, 0, 12, 220); g.textAlign = k ? 'right' : 'left'; g.fillStyle = '#e9eefc'; let s = 64; do { g.font = `600 ${s}px Teko`; s -= 4; } while (g.measureText(nameOf(k)).width > 290 && s > 28); g.fillText(nameOf(k), k ? 984 : 40, 118); g.textAlign = 'center'; g.font = '700 220px Teko'; g.fillStyle = sideHex[k]; g.fillText(score[k], k ? 630 : 394, 128); } g.fillStyle = '#fff'; g.font = `600 ${t < 0 ? 54 : 70}px Teko`; g.fillText(golden ? 'GOLD' : t >= 0 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `to ${target}`, 512, 118); bt.needsUpdate = true; }
+  function serve(q, to) { if (over) return; q.x = 0; q.y = rand(-1.4, 1.4); const a = rand(-.5, .5); q.vx = Math.cos(a) * 4 * (to ? 1 : -1); q.vy = Math.sin(a) * 4; q.spin = 0; q.hot = 0; q.live = true; q.wait = 0; q.st = 0; q.ax = q.ay = 99; q.last = []; q.g.visible = true; q.s.clear(); A.sfx('whistle', { vol: .4 }); }
+  function zone(m) { const lh = TH / m.lanes, x0 = m.side ? RM * .3 : -TW / 2 + RM, x1 = m.side ? TW / 2 - RM : -RM * .3; return [x0, x1, -TH / 2 + lh * m.lane + RM * (m.lane ? .2 : 1), -TH / 2 + lh * (m.lane + 1) - RM * (m.lane < m.lanes - 1 ? .2 : 1)]; }
+  function move(m, dt) {
+    const [x0, x1, y0, y1] = zone(m); let tx, ty; if (m.p) { const [ux, uy] = m.p.m.screen(false); tx = x0 + clamp(ux, 0, 1) * (x1 - x0); ty = y0 + clamp(uy, 0, 1) * (y1 - y0); const e = ctx.ease(m.p); if (e > 1) for (const q of pucks) if (q.live && Math.hypot(q.x - tx, q.y - ty) < 1.7) { ty += (q.y - ty) * (e - 1) * .5; } }
+    else { const q = pucks.filter((q) => q.live).sort((a, b) => b.x - a.x)[0] || pucks[0]; if (q.live && !(q.st > 1.6 && q.st % 1.6 < .8) && q.x > 0 && (q.vx > -1.5 || q.x > TW * .25)) { const gx = -TW / 2 - q.x, gy = m.aimY - q.y, l = Math.hypot(gx, gy) || 1, wind = Math.hypot(q.x - m.x, q.y - m.y) > 1.35 && Math.abs(q.vx) < 7 ? 1.15 : .2; tx = q.x - gx / l * wind; ty = q.y - gy / l * wind; if (Math.random() < dt * .8) m.aimY = rand(-GOAL, GOAL) * .45; } else { tx = TW / 2 - 1.7; ty = clamp(q.y + q.vy * .2, -GOAL / 2, GOAL / 2); } if (m.pow >= 1 && !m.arm && Math.random() < dt) m.arm = 3; }
+    tx = clamp(tx, x0, x1); ty = clamp(ty, y0, y1); const max = (m.p ? 38 : 11 * D) * dt; let dx = tx - m.x, dy = ty - m.y; const d = Math.hypot(dx, dy); if (d > max) { dx *= max / d; dy *= max / d; } const k = m.p ? .75 : 1; m.vx += (dx / dt - m.vx) * k; m.vy += (dy / dt - m.vy) * k; m.x += dx; m.y += dy; m.g.position.set(m.x, 0, m.y); m.g.rotation.set(m.vy * .006, 0, -m.vx * .006); m.arm = Math.max(0, m.arm - dt); if (live && !over) m.pow = Math.min(1, m.pow + dt * .035); m.fire.material.opacity = m.arm ? .8 + Math.sin(ctx.time * 30) * .15 : m.pow >= 1 ? .25 : 0; if (m.p && (m.t += dt) > .25) { m.t = 0; ctx.set(m.p, { meter: { value: m.pow, label: m.arm ? 'Armed: hit the puck!' : m.pow >= 1 ? 'Tap POWER' : 'Power' } }); }
   }
-
-  function moveMallet(m, dt) {
-    const [x0, x1, y0, y1] = zone(m);
-    let tx, ty;
-    if (m.p) { const [ux, uy] = m.p.m.screen(); tx = x0 + ux * (x1 - x0); ty = y0 + uy * (y1 - y0); }
-    else { // computer: defend the goal line, attack slow pucks on its side
-      const pk = pucks.filter((q) => q.live).sort((a, b) => b.x - a.x)[0] || pucks[0];
-      const homeX = T.x + T.w - 170;
-      if (pk.x > T.x + T.w / 2 && (pk.vx > -150 || pk.x > T.x + T.w * .75)) { tx = pk.x + 50; ty = pk.y + (pk.y < T.y + T.h / 2 ? -10 : 10); if (Math.abs(pk.vx) < 200) { tx = pk.x + 10; } }
-      else { tx = homeX; ty = clamp(pk.y + pk.vy * .25, T.y + T.h / 2 - GOAL / 2, T.y + T.h / 2 + GOAL / 2); }
-      tx = clamp(tx, x0, x1); ty = clamp(ty, y0, y1);
-    }
-    tx = clamp(tx, x0, x1); ty = clamp(ty, y0, y1);
-    const max = (m.p ? 3600 : 1150 * D) * dt; let dx = tx - m.x, dy = ty - m.y; const d = Math.hypot(dx, dy); if (d > max) { dx *= max / d; dy *= max / d; }
-    m.vx = dx / dt; m.vy = dy / dt; m.x += dx; m.y += dy;
+  function step(q, dt) {
+    if (!q.live) { if (q.wait < 9) { q.wait -= dt; if (q.wait <= 0 && !over) serve(q, q.to); } return; } if (Math.hypot(q.x - q.ax, q.y - q.ay) > 1.8) { q.ax = q.x; q.ay = q.y; q.st = 0; } else if ((q.st += dt) > 5) { ctx.pop(.5, .93, 'Face-off', { size: 1.2 }); return serve(q, q.x > 0 ? 1 : 0); }
+    const sp = Math.hypot(q.vx, q.vy); if (sp > .5 && Math.abs(q.spin) > .02) { const a = q.spin * dt * 1.5; [q.vx, q.vy] = [q.vx * Math.cos(a) - q.vy * Math.sin(a), q.vx * Math.sin(a) + q.vy * Math.cos(a)]; q.spin *= Math.pow(.42, dt); } q.x += q.vx * dt; q.y += q.vy * dt; const f = Math.pow(.86, dt); q.vx *= f; q.vy *= f; q.hot = Math.max(0, q.hot - dt); const max = (q.hot ? 34 : 24) * Math.sqrt(D); if (sp > max) { q.vx *= max / sp; q.vy *= max / sp; }
+    const bang = () => { A.sfx('bounce', { vol: Math.min(.7, .2 + sp / 40) }); q.spin *= -.3; if (sp > 14) st.particles.burst(V(q.x, .2, q.y), { n: 7, colors: [0xffffff, 0xffd080], speed: 4, life: .3 }); }; const Y = TH / 2 - RP, X = TW / 2 - RP; if (Math.abs(q.y) > Y) { q.y = Math.sign(q.y) * Y; q.vy *= -.92; bang(); } const mouth = Math.abs(q.y) < GOAL / 2 - RP * .4; if (Math.abs(q.x) > X && !mouth) { q.x = Math.sign(q.x) * X; q.vx *= -.92; bang(); } if (Math.abs(q.x) > TW / 2 + RP) return goal(q, q.x < 0 ? 1 : 0);
+    if (Math.abs(q.x) < .4 && sp < 1) q.vx += (q.x < 0 ? -1 : 1) * dt * 3;
+    for (const m of mallets) { const dx = q.x - m.x, dy = q.y - m.y, d = Math.hypot(dx, dy), R = RM + RP; if (d >= R || !d) continue; const nx = dx / d, ny = dy / d; q.x = m.x + nx * (R + .005); q.y = m.y + ny * (R + .005); const rx = q.vx - m.vx, ry = q.vy - m.vy, dot = rx * nx + ry * ny; if (dot >= 0) continue; const save = Math.abs(q.x) > TW * .36 && sp > 11 && Math.sign(q.vx) === (m.side ? 1 : -1); q.vx -= 1.9 * dot * nx; q.vy -= 1.9 * dot * ny; q.spin = clamp((rx * -ny + ry * nx) * -.055, -1.5, 1.5); let v = Math.hypot(q.vx, q.vy); m.hits++; q.last = [m, ...q.last.filter((o) => o !== m)].slice(0, 2); m.pow = Math.min(1, m.pow + .05 + v * .004);
+      if (m.arm) { m.arm = 0; m.pow = 0; const a = (m.side ? -1 : 1), k = Math.max(26, v * 1.6) / Math.max(.1, v); q.vx *= k; q.vy *= k; if (Math.sign(q.vx) !== a) q.vx *= -1; q.hot = 1.4; v = 30; st.shake(.35); A.sfx('boom', { vol: .6 }); st.particles.burst(V(q.x, .3, q.y), { n: 60, colors: [0xffd080, 0xff6a2a], speed: 9, life: .6 }); if (m.p) { const [x, y] = st.project(V(q.x, 0, q.y)); ctx.perfect(m.p, 'Power shot!', x, y - .07); } } else if (v > 19 && m.p) { const [x, y] = st.project(V(q.x, 0, q.y)); ctx.pop(x, y - .06, Math.abs(q.spin) > .7 ? 'Curve!' : 'Smash!', { size: .95 }); st.shake(.12); }
+      if (save && m.p) { m.saves++; ctx.tell(m.p, 'Great save!', 'good', 900); m.pow = Math.min(1, m.pow + .2); fans.cheer(.6); } A.sfx('thwack', { pitch: .8 + Math.min(1, v / 25) * .6, vol: Math.min(1, .3 + v / 25) }); if (m.p) ctx.buzz(m.p, v > 15 ? 'big' : 'tap'); if (v > 14) st.particles.burst(V(q.x, .2, q.y), { n: 9, colors: [0xffffff], speed: 5, life: .3 }); }
+    for (const o of pucks) { if (o === q || !o.live) continue; const dx = q.x - o.x, dy = q.y - o.y, d = Math.hypot(dx, dy); if (d < RP * 2 && d) { const nx = dx / d, ny = dy / d, ov = (RP * 2 - d) / 2; q.x += nx * ov; q.y += ny * ov; o.x -= nx * ov; o.y -= ny * ov; const rv = (q.vx - o.vx) * nx + (q.vy - o.vy) * ny; if (rv < 0) { q.vx -= rv * nx; q.vy -= rv * ny; o.vx += rv * nx; o.vy += rv * ny; A.sfx('hit', { vol: .4 }); } } }
   }
-
-  function stepPuck(pk, dt) {
-    if (!pk.live) { pk.wait -= dt; if (pk.wait <= 0 && !over) serve(pk, pk.serveTo); return; }
-    pk.x += pk.vx * dt; pk.y += pk.vy * dt; const f = Math.pow(.86, dt); pk.vx *= f; pk.vy *= f;
-    const sp = Math.hypot(pk.vx, pk.vy), maxS = 2500 * Math.sqrt(D); if (sp > maxS) { pk.vx *= maxS / sp; pk.vy *= maxS / sp; }
-    if (pk.y < T.y + RP) { pk.y = T.y + RP; pk.vy = Math.abs(pk.vy) * .92; A.sfx('bounce', { vol: .5 }); }
-    if (pk.y > T.y + T.h - RP) { pk.y = T.y + T.h - RP; pk.vy = -Math.abs(pk.vy) * .92; A.sfx('bounce', { vol: .5 }); }
-    const inMouth = Math.abs(pk.y - (T.y + T.h / 2)) < GOAL / 2 - RP * .4;
-    if (pk.x < T.x + RP && !inMouth) { pk.x = T.x + RP; pk.vx = Math.abs(pk.vx) * .92; A.sfx('bounce', { vol: .5 }); }
-    if (pk.x > T.x + T.w - RP && !inMouth) { pk.x = T.x + T.w - RP; pk.vx = -Math.abs(pk.vx) * .92; A.sfx('bounce', { vol: .5 }); }
-    if (pk.x < T.x - RP) goal(pk, 1); else if (pk.x > T.x + T.w + RP) goal(pk, 0);
-    for (const m of mallets) {
-      const dx = pk.x - m.x, dy = pk.y - m.y, d = Math.hypot(dx, dy);
-      if (d < RM + RP && d > 0) {
-        const nx = dx / d, ny = dy / d; pk.x = m.x + nx * (RM + RP + .5); pk.y = m.y + ny * (RM + RP + .5);
-        const rvx = pk.vx - m.vx, rvy = pk.vy - m.vy, dot = rvx * nx + rvy * ny;
-        if (dot < 0) { pk.vx -= 1.9 * dot * nx; pk.vy -= 1.9 * dot * ny; const s = Math.hypot(pk.vx, pk.vy); A.sfx('thwack', { pitch: .8 + Math.min(1, s / 2500) * .6, vol: Math.min(1, .3 + s / 2500) }); if (m.p && s > 900) { ctx.buzz(m.p, 25); } m.hits++; if (s > 1600) cv.particles.burst(pk.x, pk.y, { n: 10, colors: [C.paper, C.gold], speed: 400, gravity: 0 }); }
-      }
-    }
-    for (const o of pucks) { if (o === pk || !o.live) continue; const dx = pk.x - o.x, dy = pk.y - o.y, d = Math.hypot(dx, dy); if (d < RP * 2 && d > 0) { const nx = dx / d, ny = dy / d, ov = (RP * 2 - d) / 2; pk.x += nx * ov; pk.y += ny * ov; o.x -= nx * ov; o.y -= ny * ov; const rv = (pk.vx - o.vx) * nx + (pk.vy - o.vy) * ny; if (rv < 0) { pk.vx -= rv * nx; pk.vy -= rv * ny; o.vx += rv * nx; o.vy += rv * ny; } } }
+  async function goal(q, side) {
+    q.live = false; q.wait = 9; q.g.visible = false; q.to = side ? 0 : 1; score[side]++; const by = q.last.find((m) => m.side === side), own = !by && q.last[0], n = by && by.p ? by.p.name : by ? 'Computer' : nameOf(side); if (by) by.goals++; A.sfx('fanfare'); A.sfx('cheer'); fans.cheer(1); st.shake(.4); st.particles.burst(V((side ? -1 : 1) * TW / 2, .5, q.y), { n: 130, colors: [new THREE.Color(sideHex[side]).getHex(), 0xffffff], speed: 10, life: 1 }); led[side ? 0 : 1].emissiveIntensity = 7; for (const p of sides[side]) ctx.buzz(p, 'win'); for (const p of sides[1 - side]) ctx.buzz(p, 'bad'); ctx.pop(.5, .93, own ? 'Own goal!' : `${n} scores`, { size: 1.6, color: sideHex[side] });
+    const done = golden || (!timed && score[side] >= target); ctx.heat(Math.max(...score) / target); if (done) return end(true); if (!chaos && score[side] === target - 1 && !timed) ctx.tell(null, 'Match point', 'now', 1500); const hard = Math.hypot(q.vx, q.vy) > 17; if (!chaos && hard && ctx.time - beat > 25) { beat = ctx.time; await ctx.wait(.5); await film(side); } q.wait = 1.2;
   }
-
-  function goal(pk, side) {
-    pk.live = false; pk.wait = 1.4; pk.serveTo = side ? 0 : 1; pk.x = -999;
-    score[side]++;
-    const team = side ? (cpu ? null : right) : left;
-    ctx.hud.banner('GOAL!', { sub: team ? team.map((p) => p.name).join(' & ') : 'Computer scores', ms: 1300, tone: side && cpu ? 'bad' : '' });
-    A.sfx('crowd'); A.sfx('boom', { vol: .4 }); cv.shake(14); ctx.hud.flash(side ? (right[0] || { color: { hex: C.red } }).color.hex : left[0].color.hex, .25);
-    for (const m of mallets) if (m.p) ctx.buzz(m.p, m.side === side ? [30, 40, 30] : 150);
-    if (!timed && score[side] >= target) end();
-  }
-
-  function end() {
-    if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null);
-    const lw = score[0] > score[1], tie = score[0] === score[1];
-    const ranking = [];
-    for (const m of mallets) if (m.p) { const mine = score[m.side], theirs = score[1 - m.side]; ranking.push({ p: m.p, score: mine * 100 + (mine > theirs ? 1000 : 0) + m.hits, display: mine, line: `${mine} – ${theirs}${mine > theirs ? ' · win' : tie ? ' · draw' : ' · loss'}` }); }
-    if (cpu) ranking.push({ name: 'Computer', score: score[1] * 100 + (score[1] > score[0] ? 1000 : 0), display: score[1], line: `${score[1]} – ${score[0]}` });
-    void lw;
-    ctx.finish({ ranking: ranking.sort((a, b) => b.score - a.score), title: tie ? 'A draw!' : null });
-  }
-
-  function paintTable(g) {
-    arena(g, '#13233f');
-    g.save(); g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 50; g.shadowOffsetY = 20; roundRect(g, T.x - 50, T.y - 50, T.w + 100, T.h + 100, 60); g.fillStyle = '#1b1e26'; g.fill(); g.restore();
-    roundRect(g, T.x - 38, T.y - 38, T.w + 76, T.h + 76, 50); const rim = g.createLinearGradient(0, T.y - 38, 0, T.y + T.h + 38); rim.addColorStop(0, '#5a6070'); rim.addColorStop(.5, '#2a2e38'); rim.addColorStop(1, '#4a505e'); g.fillStyle = rim; g.fill();
-    roundRect(g, T.x, T.y, T.w, T.h, 26); g.fillStyle = '#e8f6fb'; g.fill();
-    // air holes
-    g.fillStyle = 'rgba(28,47,168,.18)'; for (let y = T.y + 30; y < T.y + T.h; y += 36) for (let x = T.x + 30; x < T.x + T.w; x += 36) g.fillRect(x, y, 4, 4);
-    g.strokeStyle = C.pink; g.lineWidth = 8; g.beginPath(); g.moveTo(T.x + T.w / 2, T.y); g.lineTo(T.x + T.w / 2, T.y + T.h); g.stroke();
-    g.beginPath(); g.arc(T.x + T.w / 2, T.y + T.h / 2, 130, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = C.blue; for (const s of [0, 1]) { g.beginPath(); g.arc(s ? T.x + T.w : T.x, T.y + T.h / 2, 210, s ? Math.PI / 2 : -Math.PI / 2, s ? Math.PI * 1.5 : Math.PI / 2); g.stroke(); }
-    // goal mouths
-    g.fillStyle = C.ink; g.fillRect(T.x - 46, T.y + T.h / 2 - GOAL / 2, 46, GOAL); g.fillRect(T.x + T.w, T.y + T.h / 2 - GOAL / 2, 46, GOAL);
-  }
+  const film = (side) => st.replay({ seconds: 1.8, speed: .45, camera: (c, k) => { c.position.set((side ? -1 : 1) * (5 - k * 2.5), 3.2 - k, 5.5 - k * 2); c.lookAt((side ? -1 : 1) * 7.5, 0, 0); } });
+  async function end(cine) { if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null); if (cine) { ctx.slow(.35, .8); await ctx.wait(.7); await film(score[1] > score[0] ? 1 : 0); } const rk = mallets.filter((m) => m.p).map((m) => { const a = score[m.side], b = score[1 - m.side]; return { p: m.p, score: a + (a > b ? .5 : 0) + Math.min(.4, m.goals * .02), display: a, line: `${a} to ${b} · ${m.goals} ${m.goals === 1 ? 'goal' : 'goals'}, ${m.saves} saves`, best: ctx.best(m.p, a) }; }); if (cpu) rk.push({ name: 'Computer', score: score[1] + (score[1] > score[0] ? .5 : 0), display: score[1], line: `${score[1]} to ${score[0]}` }); const w = score[0] === score[1] ? -1 : +(score[1] > score[0]); ctx.finish({ ranking: rk.sort((a, b) => b.score - a.score), title: w < 0 ? 'A draw!' : `${nameOf(w)} ${sides[w].length > 1 ? 'win' : 'wins'}` }); }
 
   return {
     update(dt) {
-      const g = cv.begin(dt); g.drawImage(bg, 0, 0);
-      if (started && !over) {
-        for (const m of mallets) moveMallet(m, dt);
-        const sub = 3; for (let k = 0; k < sub; k++) for (const pk of pucks) stepPuck(pk, dt / sub);
-        if (timed) { time -= dt; ctx.hud.timer(time); if (time <= 0) end(); }
-      }
-      // scoreboard on the rail
-      const names = [left.map((p) => p.name).join(' & '), cpu ? 'Computer' : right.map((p) => p.name).join(' & ')];
-      uiText(g, names[0], T.x + 20, 90, { size: 34, align: 'left' }); uiText(g, names[1], T.x + T.w - 20, 90, { size: 34, align: 'right' });
-      letter(g, `${score[0]}  –  ${score[1]}`, W / 2, 80, { size: 90 });
-      for (const pk of pucks) if (pk.live) { g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(pk.x + 6, pk.y + 8, RP, RP, 0, 0, Math.PI * 2); g.fill(); keyCircle(g, pk.x, pk.y, RP, C.ink, 0); keyCircle(g, pk.x, pk.y, RP - 8, C.gold, 0); keyCircle(g, pk.x, pk.y, RP - 20, C.ink, 0); }
-      for (const m of mallets) {
-        const col = m.p ? m.p.color : { hex: '#8a8fa8', shape: 'circle' };
-        g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.arc(m.x + 8, m.y + 10, RM, 0, Math.PI * 2); g.fill();
-        keyCircle(g, m.x, m.y, RM, col.hex, 7); keyCircle(g, m.x, m.y, RM * .55, 'rgba(255,255,255,.35)', 5);
-        if (m.p) drawMark(g, m.p.color, m.x, m.y, RM * .32); else uiText(g, 'CPU', m.x, m.y + 2, { size: 26, color: C.ink });
-        if (m.p && !m.p.connected) uiText(g, 'away', m.x, m.y - RM - 20, { size: 24 });
-      }
-      cv.end(dt);
+      if (st.replaying) { st.render(dt); return; } fans.tick(dt); paintBoard(); for (const l of led) l.emissiveIntensity += (1.6 - l.emissiveIntensity) * Math.min(1, dt * 2.5);
+      if (live && !over && timed && !golden) { time -= dt; ctx.heat(1 - time / 120); if (time <= 0) { if (score[0] === score[1]) { golden = true; ctx.pop(.5, .93, 'Golden goal', { size: 1.6 }); ctx.tell(null, 'Next goal wins', 'now', 2000); A.sfx('bell'); } else end(false); } else if (time < 10 && Math.ceil(time) !== Math.ceil(time + dt)) A.sfx('tick'); }
+      if (live && !over && !timed && !golden && (played += dt) > 240) { golden = true; ctx.pop(.5, .93, 'Next goal wins', { size: 1.6 }); ctx.tell(null, 'Next goal wins', 'now', 2000); A.sfx('bell'); }
+      const n = 4, h = dt / n; for (const m of mallets) move(m, dt); if (live) for (let i = 0; i < n; i++) for (const q of pucks) step(q, h);
+      for (const q of pucks) { q.g.position.set(q.x, 0, q.y); q.g.rotation.y += q.spin * dt * 9 + dt * 2; q.f.material.opacity = q.hot > 0 ? .9 : 0; const v = Math.hypot(q.vx, q.vy); if (q.live) q.s.push(V(q.x, -q.y, 0), RP * .8, clamp((v - 7) / 16, 0, .85)); else q.s.clear(); if (q.hot > 0) st.particles.burst(V(q.x, .2, q.y), { n: 2, colors: [0xffa040, 0xff5a1a], speed: 2, life: .4 }); }
+      const f = pucks.find((q) => q.live), cx = f && !chaos ? f.x * .05 : 0; camera.position.x += (cx - camera.position.x) * Math.min(1, dt * 2); camera.position.y = eye.y; camera.position.z = eye.z; camera.lookAt(look.x + camera.position.x * .6, look.y, look.z); st.render(dt);
     },
+    onButton(p, id, down) { if (id !== 'power' || !down) return; const m = mine.get(p); if (m && m.pow >= 1 && !m.arm) { m.arm = 4; A.sfx('power'); ctx.buzz(p, 'ready'); ctx.tell(p, 'Armed: hit the puck!', 'now', 1500); } else if (m && !m.arm) ctx.tell(p, 'Not full yet', 'bad', 700); },
     destroy() {},
   };
-  void freeze;
 }

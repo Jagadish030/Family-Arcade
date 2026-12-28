@@ -1,162 +1,103 @@
-/* Sky Glide (3D): fly a glider over the islands. Wheel grip: turn the phone to bank, tilt the top away
-   to dive and toward you to climb, hold BOOST for speed. Players take turns, one flight each.
-   Ring Run (rings add time) · Star Hunt (90 s of stars) · Canyon (one crash ends the run). */
-import { THREE, INK, inkMat, flatMat, glowSprite, glowTexture, outline, printLamp, paintMat, loadModel } from '../tv/stage3d.js';
+/* Sky Glide: everyone flies at the same time, each in their own view of the same sky.
+   Wheel grip: turn to bank, tip away to dive, toward you to climb, hold BOOST (rings refill it).
+   Ring Run: 80 s, first through a ring scores double, the middle of a ring is Perfect, gold rings at the end.
+   Star Hunt: 90 s, star shower in the last 20. Canyon: it gets faster and narrower; one crash ends your run. */
+import { THREE, glowSprite, loadModel } from '../tv/stage3d.js';
+import { V, mat, mesh, still, finish, glowOf, water, weather, ribbon, cloudTex, canvasTex, views, forest, PINE } from '../tv/kit.js';
 import { rand, clamp, seeded } from '../core/util.js';
 
+const LOOK = [
+  { sky: [0x2f7cc4, 0xcfe6f2, 0x7fb4cf], sea: 0x0b5c86, sun: [0xfff1d8, 2.7, 40, 70, 30], cloud: 0xffffff, fog: [90, 640] },
+  { sky: [0x35406e, 0xf4a765, 0x8a5a55], sea: 0x2b3d66, sun: [0xffb066, 3.1, -60, 26, -80], cloud: 0xffc79c, fog: [90, 620] },
+  { sky: [0x2c3742, 0x7e8c96, 0x46525c], sea: 0x213844, sun: [0xcfdcea, 1.5, 20, 60, 20], cloud: 0x77838e, fog: [40, 420], rain: 1 },
+];
+
 export default async function create(ctx) {
-  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode;
-  const st = ctx.stage3d({ fov: 62, bg: 0x6fb8e8, fogNear: 60, fogFar: 420, far: 900, hdr: 'day', hdrBackground: true });
-  const { scene, camera } = st;
-  const R = seeded(mode === 'canyon' ? 77 : 31);
-  const ringMat = (c) => inkMat(c, { metalness: .85, roughness: .22, emissive: c, emissiveIntensity: .28 }); // polished, softly lit hoops
+  const ps = ctx.players, n = ps.length, A = ctx.audio, D = ctx.D, mode = ctx.mode, L = LOOK[ctx.place], R = seeded(1000 + Math.floor(rand(0, 9)) * 37), canyon = mode === 'canyon', ringsM = mode === 'rings';
+  const st = ctx.stage3d({ fov: 62, bg: L.sky[1], fogNear: L.fog[0], fogFar: L.fog[1], far: 1100, hdr: 'day' }), { scene } = st;
+  st.setSky(...L.sky); st.sun.color.set(L.sun[0]); st.sun.intensity = L.sun[1]; st.sun.position.set(L.sun[2], L.sun[3], L.sun[4]);
+  const sunS = still(glowSprite(L.sun[0], 260, L.rain ? .15 : .9)); sunS.material.fog = false; scene.add(sunS); const sunD = V(L.sun[2], L.sun[3] * .7, L.sun[4]).normalize().multiplyScalar(900);
+  const sea = water(2600, canyon ? 0x1d6f86 : L.sea, 90, { normalScale: new THREE.Vector2(.32, .32) }); scene.add(sea); const rain = L.rain ? weather(st, 'rain', 900, 60) : null;
 
-  /* ---------- sea, islands, clouds ---------- */
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: 0x0d4a78, roughness: .12, metalness: .25, envMapIntensity: 1.4 })); sea.rotation.x = -Math.PI / 2; scene.add(sea);
-  const islands = [];
-  const addIsland = (x, z, r, h) => {
-    const g = new THREE.Group(); g.position.set(x, 0, z);
-    const sand = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.08, r * 1.2, 1.4, 24), inkMat(0xd8c08e, { roughness: .95 })); sand.position.y = .3; g.add(sand);
-    // natural hill: a jittered icosphere, flat-shaded like weathered rock and grass
-    const hg = new THREE.IcosahedronGeometry(1, 2); const hp = hg.attributes.position;
-    for (let k = 0; k < hp.count; k++) { const y = hp.getY(k); const j = .82 + R() * .3; hp.setXYZ(k, hp.getX(k) * j, Math.max(0, y) * j, hp.getZ(k) * j); }
-    hg.computeVertexNormals();
-    const hill = new THREE.Mesh(hg, inkMat(0x3f6b37, { roughness: .9, flatShading: true })); hill.scale.set(r, h, r); hill.position.y = .7; g.add(hill);
-    for (let k = 0; k < 5; k++) { const a = R() * 6.28, d = r * .8; const t = new THREE.Mesh(new THREE.ConeGeometry(1.8, 6.5, 7), inkMat(0x1f4a2a, { roughness: .85 })); t.position.set(Math.cos(a) * d, 3.6, Math.sin(a) * d); g.add(t); }
-    scene.add(g); islands.push({ x, z, r, h: h + .8 });
-  };
-  const clouds = [];
-  const cloudMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffffff, transparent: true, opacity: .55, depthWrite: false, fog: true });
-  for (let i = 0; i < 40; i++) { const c = new THREE.Group(); for (let k = 0; k < 6; k++) { const s = new THREE.Sprite(cloudMat); s.scale.set(rand(26, 44), rand(14, 22), 1); s.position.set(k * 9 - 22, rand(-3, 3), rand(-4, 4)); c.add(s); } c.position.set(rand(-500, 500), rand(55, 90), rand(-900, 200)); scene.add(c); clouds.push(c); }
+  /* ---------- islands: real height fields with sand, grass and rock ---------- */
+  const SH = [0, 1, 2].map(() => { const b = Array.from({ length: 5 }, () => [R() * 1 - .5, R() * 1 - .5, .16 + R() * .2, .4 + R() * .6]); const h = (x, z) => { const d = Math.hypot(x, z); if (d > 1) return 0; let v = 0; for (const [bx, bz, r, k] of b) v += k * Math.exp(-((x - bx * .8) ** 2 + (z - bz * .8) ** 2) / (r * r * 2)); const e = 1 - d * d; return Math.max(0, v * .75 * e + .05 * e + Math.sin(x * 19) * Math.cos(z * 17) * .025 * e); };
+    const g = new THREE.PlaneGeometry(2.1, 2.1, 42, 42); g.rotateX(-Math.PI / 2); const p = g.attributes.position, c = [], cl = new THREE.Color(); for (let i = 0; i < p.count; i++) { const y = h(p.getX(i), p.getZ(i)); p.setY(i, y > .004 ? y : -.06); cl.set(y < .055 ? 0xe2cf9d : y < .42 ? 0x4f7f3a : y < .62 ? 0x6e7a4b : 0x8b8478).multiplyScalar(.85 + R() * .25); c.push(cl.r, cl.g, cl.b); } g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.computeVertexNormals(); return { h, g }; });
+  const iMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95 }), islands = [], treeAt = [];
+  const island = (x, z, r, h) => { const k = Math.floor(R() * 3), a = R() * 6.28, m = still(mesh(SH[k].g, iMat, x, 0, z, scene, false)); m.scale.set(r, h, r); m.rotation.y = a; const o = { x, z, r, h, k, c: Math.cos(-a), s: Math.sin(-a) }; islands.push(o); for (let i = 0; i < 16; i++) { const q = R() * 6.28, d = Math.sqrt(R()) * r * .75, tx = x + Math.cos(q) * d, tz = z + Math.sin(q) * d, y = ground(o, tx, tz); if (y > 1.2 && y < h * .5) treeAt.push([tx, y, tz, .8 + R() * .7]); } };
+  const ground = (o, x, z) => { const dx = (x - o.x) / o.r, dz = (z - o.z) / o.r; if (dx * dx + dz * dz > 1) return 0; return SH[o.k].h(dx * o.c + dz * o.s, -dx * o.s + dz * o.c) * o.h; };
 
-  /* ---------- course ---------- */
-  const path = []; // points the rings/canyon follow, going toward -z
-  { let x = 0, y = 24, z = -40, yaw = 0; for (let i = 0; i < 160; i++) { if (i > 2) yaw += (R() - .5) * (mode === 'canyon' ? .5 : .7); yaw = clamp(yaw, -1.1, 1.1); x += Math.sin(yaw) * 55; z -= Math.cos(yaw) * 55; y = clamp(y + (R() - .5) * 14, 12, 45); path.push(new THREE.Vector3(x, y, z)); } }
-  const rings = [], stars = [], walls = [];
-  if (mode === 'rings') {
-    path.forEach((p, i) => { if (i % 2) return; const ring = new THREE.Mesh(new THREE.TorusGeometry(5.5 - Math.min(2, i * .02) / D, .55, 8, 28), ringMat(INK.gold)); ring.position.copy(p); const nx = path[Math.min(i + 1, path.length - 1)]; ring.lookAt(nx); scene.add(ring); outline(ring, 1.04); rings.push({ m: ring, p: p.clone(), n: nx.clone().sub(p).normalize(), r: ring.geometry.parameters.radius * 1.25, passed: false, missed: false }); });
-    for (let i = 0; i < 26; i++) { const p = path[i * 6 + 3]; if (p) addIsland(p.x + rand(-70, 70), p.z + rand(-40, 40), rand(18, 34), rand(14, 26)); }
-  } else if (mode === 'stars') {
-    for (let i = 0; i < 18; i++) addIsland(rand(-380, 380), rand(-760, 60), rand(18, 40), rand(14, 32));
-    for (let i = 0; i < 70; i++) { const gold = R() < .12; const s = printLamp(gold ? 0xffb000 : 0xf4e9d4, gold ? 5 : 3.6, true); const core = new THREE.Mesh(new THREE.OctahedronGeometry(gold ? 1.8 : 1.3), inkMat(gold ? INK.gold : INK.paper)); s.position.set(rand(-380, 380), rand(8, 55), rand(-760, 60)); scene.add(s); stars.push({ m: s, core, gold, taken: false }); }
-  } else {
-    // canyon: walls follow the path
-    const wm = inkMat(0xc8693a), wm2 = inkMat(0x9a4a25);
-    for (let i = 0; i < path.length - 1; i++) {
-      const a = path[i], b = path[i + 1], dir = b.clone().sub(a); const len = dir.length(); dir.normalize(); const side = new THREE.Vector3(-dir.z, 0, dir.x);
-      const hw = 22 / Math.sqrt(D);
-      for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(14, 90, len + 8), s > 0 ? wm : wm2); const mid = a.clone().add(b).multiplyScalar(.5); w.position.set(mid.x + side.x * s * (hw + 7), 40, mid.z + side.z * s * (hw + 7)); w.rotation.y = Math.atan2(dir.x, dir.z); scene.add(w); }
-      walls.push({ a, b, dir, side, hw, len });
-      if (i % 3 === 0) { const ring = new THREE.Mesh(new THREE.TorusGeometry(6, .5, 8, 24), ringMat(INK.gold)); ring.position.copy(a); ring.lookAt(b); scene.add(ring); rings.push({ m: ring, p: a.clone(), n: dir.clone(), r: 7.2, passed: false, missed: false }); }
-    }
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), inkMat(0x7a3a1c)); floor.rotation.x = -Math.PI / 2; floor.position.y = .2; scene.add(floor); sea.visible = false;
+  /* ---------- the course ---------- */
+  const path = []; { let x = 0, y = 26, z = -60, yaw = 0; for (let i = 0; i < 190; i++) { if (i > 2) yaw += (R() - .5) * (canyon ? .42 + i * .001 : .75); yaw = clamp(yaw, -1, 1); x += Math.sin(yaw) * 55; z -= Math.cos(yaw) * 55; y = clamp(y + (R() - .5) * 16, 13, 44); path.push(V(x, y, z)); } }
+  const rings = [], stars = [], walls = [], M = { gold: ringM(0xf6c453), next: ringM(0xffffff, 1.1), hot: ringM(0xff9a3a, 1.2), off: ringM(0x6c7480, 0) }; function ringM(c, e = .35) { return new THREE.MeshStandardMaterial({ color: c, metalness: .7, roughness: .25, emissive: c, emissiveIntensity: e }); }
+  const addRing = (p, nx, r, hot) => { const g = new THREE.Group(), m = mesh(new THREE.TorusGeometry(r, .42, 10, 44), hot ? M.hot : M.gold, 0, 0, 0, g, false); mesh(new THREE.TorusGeometry(r + .55, .1, 6, 44), M.off, 0, 0, 0, g, false); g.position.copy(p); g.lookAt(nx); scene.add(g); rings.push({ g, m, p: p.clone(), n: nx.clone().sub(p).normalize(), r, hot, by: new Set(), first: null, sway: null }); };
+  if (ringsM) { path.forEach((p, i) => { if (i % 2 || i > 150) return; addRing(p, path[i + 1], Math.max(4.2, 6.4 - i * .018) / Math.sqrt(D), false); if (i > 40 && i % 6 === 0) rings[rings.length - 1].sway = p.clone(); }); for (let i = 0; i < 30; i++) { const p = path[i * 5 + 3]; if (p) island(p.x + (R() < .5 ? -1 : 1) * (55 + R() * 70), p.z + (R() - .5) * 60, 34 + R() * 34, 22 + R() * 26); } }
+  else if (canyon) buildCanyon();
+  else { for (let i = 0; i < 20; i++) { const a = R() * 6.28, d = 90 + R() * 330; island(Math.cos(a) * d, Math.sin(a) * d, 36 + R() * 40, 22 + R() * 34); } for (let i = 0; i < 90; i++) star(R() < .12); }
+  function star(gold, at = null) { const g = new THREE.Group(), c = gold ? 0xffc23a : 0xfff2c4; mesh(new THREE.OctahedronGeometry(gold ? 1.7 : 1.2), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: .9, roughness: .3 }), 0, 0, 0, g, false).scale.y = 1.4; g.add(glowSprite(c, gold ? 9 : 6, .55)); const a = R() * 6.28, d = 40 + R() * 330; if (at) g.position.copy(at); else { const x = Math.cos(a) * d, z = Math.sin(a) * d; g.position.set(x, Math.max(10, ...islands.map((o) => ground(o, x, z) + 5)) + R() * 26, z); } scene.add(g); stars.push({ g, gold, taken: false }); }
+  function buildCanyon() {
+    const rock = canvasTex(256, 512, (g) => { for (let y = 0; y < 512; y++) { const b = Math.sin(y * .09) * 14 + Math.sin(y * .031) * 22 + Math.random() * 10; g.fillStyle = `rgb(${172 + b | 0},${96 + b * .8 | 0},${58 + b * .5 | 0})`; g.fillRect(0, y, 256, 1); } for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(60,24,8,${Math.random() * .16})`; g.fillRect(Math.random() * 256, Math.random() * 512, 2, 10 + Math.random() * 40); } }, { repeat: [1, 1] }), wm = new THREE.MeshStandardMaterial({ map: rock, roughness: .95, side: THREE.DoubleSide });
+    for (let i = 0; i < path.length - 1; i++) { const a = path[i], b = path[i + 1], d = b.clone().sub(a).setY(0), len = d.length(); d.normalize(); walls.push({ a, b, dir: d, side: V(-d.z, 0, d.x), hw: Math.max(12, 25 - i * .1) / Math.sqrt(D), len }); if (i % 3 === 1) addRing(a, b, 5.4, false); }
+    for (const s of [-1, 1]) { const pos = [], uv = [], idx = [], H = 8; path.forEach((p, i) => { const w = walls[Math.min(i, walls.length - 1)], w0 = walls[Math.max(0, i - 1)], sd = w.side.clone().add(w0.side).normalize(); for (let j = 0; j <= H; j++) { const y = j / H * 86, out = w.hw + j * j * .32 + (j % 2 ? 1.6 : 0) + Math.sin(i * 2.1 + j * 1.7) * 1.8 + 1.5; pos.push(p.x + sd.x * s * out, y - 2, p.z + sd.z * s * out); uv.push(i * .8, y / 86 * 1.4); } }); for (let i = 0; i < path.length - 1; i++) for (let j = 0; j < H; j++) { const q = i * (H + 1) + j; idx.push(q, q + 1, q + H + 1, q + 1, q + H + 2, q + H + 1); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); const m = still(new THREE.Mesh(g, wm)); m.frustumCulled = false; scene.add(m); }
+    for (let i = 14; i < walls.length; i += 9) { const w = walls[i], x = w.a.x, z = w.a.z, arch = still(mesh(new THREE.TorusGeometry(w.hw + 5, 5, 8, 20, Math.PI), wm, x, 10, z, scene, false)); arch.rotation.y = Math.atan2(w.dir.x, w.dir.z); }
   }
+  if (treeAt.length) forest(scene, treeAt.map(([x, y, z, k]) => [x, y - .5, z, 8 * k]), 'pine', PINE);
+  const clouds = Array.from({ length: canyon ? 14 : 34 }, () => { const s = still(new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex(), color: L.cloud, transparent: true, opacity: .9, depthWrite: false }))), w = rand(60, 150); s.scale.set(w, w * .45, 1); s.position.set(rand(-600, 600), rand(70, 130), ringsM || canyon ? rand(-3000, 300) : rand(-600, 600)); scene.add(s); return s; });
 
-  /* ---------- glider ---------- */
-  const plane = new THREE.Group(); scene.add(plane);
-  // a guide chevron floating ahead of the glider, always pointing at the next ring or nearest star
-  const guide = new THREE.Mesh(new THREE.ConeGeometry(.55, 1.6, 4), new THREE.MeshBasicMaterial({ color: 0xffdf8e, transparent: true, opacity: .85, depthTest: false }));
-  guide.renderOrder = 10; scene.add(guide);
-  // a sailplane: streamlined fuselage, glass canopy, long tapered wings with winglets and a T-tail (nose toward -z)
-  const fus = new THREE.LatheGeometry([[0, -2.6], [.07, -2.5], [.16, -1.2], [.3, .2], [.38, 1.2], [.36, 1.9], [.24, 2.35], [.1, 2.55], [0, 2.62]].map(([r, y]) => new THREE.Vector2(r, y)), 20);
-  fus.rotateX(-Math.PI / 2);
-  const body = new THREE.Mesh(fus, paintMat(0xf2f3f6, { metalness: .2 })); plane.add(body);
-  const canopy = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), new THREE.MeshPhysicalMaterial({ color: 0x0b1420, roughness: .05, metalness: .5, clearcoat: 1, envMapIntensity: 1.8 })); canopy.scale.set(.3, .27, .95); canopy.position.set(0, .22, -1.25); plane.add(canopy);
-  const planform = (half, rootF, rootB, tipF, tipB) => { const sh = new THREE.Shape(); sh.moveTo(-half, tipF); sh.lineTo(0, rootF); sh.lineTo(half, tipF); sh.lineTo(half, tipB); sh.lineTo(0, rootB); sh.lineTo(-half, tipB); sh.closePath();
-    const g = new THREE.ExtrudeGeometry(sh, { depth: .07, bevelEnabled: true, bevelThickness: .025, bevelSize: .03, bevelSegments: 2 }); g.rotateX(-Math.PI / 2); g.computeVertexNormals(); return g; };
-  const wing = new THREE.Mesh(planform(5.4, .6, -.7, .12, -.24), paintMat(INK.pink)); wing.position.set(0, .05, -.35); plane.add(wing);
-  for (const s of [-1, 1]) { const wl = new THREE.Mesh(new THREE.BoxGeometry(.05, .55, .34), wing.material); wl.position.set(s * 5.42, .3, -.4); wl.rotation.z = s * -.25; plane.add(wl); }
-  const tail = new THREE.Mesh(planform(1.5, .35, -.3, .12, -.12), wing.material); tail.position.set(0, 1.12, 2.2); plane.add(tail);
-  const fin = new THREE.Mesh(new THREE.BoxGeometry(.07, 1.1, .7), body.material); fin.position.set(0, .62, 2.15); fin.rotation.x = .28; plane.add(fin);
-  const trailL = glowSprite(0xffffff, 1.2, .5), trailR = glowSprite(0xffffff, 1.2, .5); trailL.position.set(-5.4, .1, .2); trailR.position.set(5.4, .1, .2); plane.add(trailL, trailR);
-  // the real sailplane model (UNDERPOLY Project, CC-BY 4.0); the built-in glider above stays if it cannot load
-  const builtIn = plane.children.filter((o) => o !== trailL && o !== trailR);
-  const gliderModel = await loadModel('models/sailplane_glider.glb');
-  if (gliderModel) {
-    gliderModel.traverse((o) => { if (o.isMesh && /LandingGear|Wheel_/.test(o.name)) o.visible = false; });
-    gliderModel.rotation.y = Math.PI; gliderModel.scale.setScalar(.72); gliderModel.position.set(0, -.25, -.4);
-    for (const o of builtIn) o.visible = false;
-    plane.add(gliderModel);
-  }
-
-  /* ---------- flight state ---------- */
-  const S = new Map(ps.map((p) => [p, { score: 0, rings: 0, stars: 0, dist: 0, crashes: 0, done: false }]));
-  ctx.hud.players(ps, { digits: 5 });
-  let pi = 0, F = null, over = false, wind = null;
-  const cur = () => ps[pi];
-  function resetFlight() {
-    F = { pos: new THREE.Vector3(0, 24, 10), yaw: 0, pitch: 0, bank: 0, speed: 24, time: mode === 'stars' ? 90 : mode === 'rings' ? 25 : 0, live: false, ringIdx: 0, crashT: 0, boost: 0 };
-    rings.forEach((r) => { r.passed = r.missed = false; r.m.material = ringMat(INK.gold); r.m.visible = true; });
-    stars.forEach((s) => { s.taken = false; s.m.visible = true; });
-  }
-  async function startFlight() {
-    resetFlight(); const p = cur(); ctx.hud.active(p);
-    wing.material.color.set(p.color.hex);
-    ctx.layout(p, { kind: 'wheel', hint: 'Turn to bank · tilt away to dive, toward you to climb', buttons: [{ id: 'boost', label: 'BOOST', sub: 'hold', side: 'right' }, { id: 'level', label: 'LEVEL', sub: 'tap = centre', side: 'left', alt: true }], touch: { mode: 'fly', hint: 'Left thumb flies: pull down to climb, push up to dive · BOOST for speed' } });
-    for (const q of ps) if (q !== p) ctx.layout(q, { kind: 'watch', text: `${p.name} is flying`, sub: 'Your flight is next.' });
-    ctx.hud.banner(`${p.name}`, { sub: 'Hold the phone sideways like a wheel. Tap LEVEL to centre it.', ms: 2600 });
-    await ctx.wait(2.8); await ctx.hud.countdown(3); F.live = true; A.music.play('chill');
-    wind = wind || A.loop('wind');
-  }
-  function finishFlight(why) {
-    if (!F || !F.live) return; F.live = false; const p = cur(), s = S.get(p);
-    s.score = Math.round(mode === 'rings' ? s.rings * 100 + s.dist / 10 : mode === 'stars' ? s.score : s.dist / 2 + s.rings * 50);
-    ctx.hud.score(p, s.score); s.done = true;
-    ctx.hud.banner(why, { sub: `${p.name}: ${s.score} points`, ms: 2200 }); A.sfx(why === 'Crashed!' ? 'boom' : 'win');
-    setTimeout(() => { pi++; if (pi >= ps.length) return end(); startFlight(); }, 2600);
-  }
-  function crash() {
-    A.sfx('boom'); st.shake(.6); ctx.hud.flash('#fff', .6); ctx.buzz(cur(), [200, 80, 200]); st.particles.burst(F.pos, { n: 60, colors: [0xffffff, 0xffb000, 0xe4007c], speed: 12, life: 1 });
-    S.get(cur()).crashes++;
-    if (mode === 'canyon') return finishFlight('Crashed!');
-    F.pos.y = 26; F.pitch = 0; F.bank = 0; F.crashT = 1.5; if (mode === 'rings') F.time = Math.max(0, F.time - 4); ctx.hud.banner('Crashed!', { sub: mode === 'rings' ? '-4 seconds' : 'Back in the air', ms: 1200, tone: 'bad' });
+  /* ---------- gliders ---------- */
+  const model = await loadModel('models/sailplane_glider.glb'); if (model) model.traverse((o) => { if (o.isMesh && /LandingGear|Wheel_/.test(o.name)) o.visible = false; });
+  const F = ps.map((p, i) => {
+    const g = new THREE.Group(); scene.add(g); if (model) { const m = model.clone(true); m.rotation.y = Math.PI; m.scale.setScalar(.72); m.position.set(0, -.25, -.4); let k = 0; m.traverse((o) => { if (o.isMesh && !k && /wing/i.test(o.name)) { k = 1; } }); g.add(m); } else mesh(new THREE.CapsuleGeometry(.4, 4, 6, 14), finish(p), 0, 0, 0, g).rotation.x = Math.PI / 2;
+    const paint = finish(p); mesh(new THREE.BoxGeometry(2.6, .05, .5), paint, -4.1, .13, -.35, g); mesh(new THREE.BoxGeometry(2.6, .05, .5), paint, 4.1, .13, -.35, g); mesh(new THREE.BoxGeometry(.06, .8, .7), paint, 0, .8, 2.4, g);
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, .1, 1100); cam.layers.enable(i + 1); const guide = mesh(new THREE.ConeGeometry(.5, 1.7, 4), new THREE.MeshBasicMaterial({ color: 0xffdf8e, transparent: true, opacity: .9, depthTest: false }), 0, 0, 0, scene, false); guide.renderOrder = 10; guide.layers.set(i + 1);
+    const halo = mesh(new THREE.TorusGeometry(1, .05, 8, 44), new THREE.MeshBasicMaterial({ color: glowOf(p), transparent: true, opacity: .95 }), 0, 0, 0, scene, false); halo.layers.set(i + 1); halo.visible = false;
+    return { p, i, g, cam, guide, halo, tl: ribbon(scene, glowOf(p), 18, .7), tr: ribbon(scene, glowOf(p), 18, .7), pos: V((i - (n - 1) / 2) * 13, 26, 24), yaw: 0, pitch: 0, bank: 0, boost: 0, fuel: 1, next: 0, score: 0, rings: 0, perfect: 0, firsts: 0, stars: 0, dist: 0, crash: 0, out: false, dir: V(0, 0, -1), camP: null };
+  });
+  const VW = views(ctx, ps), orbit = new THREE.PerspectiveCamera(48, 16 / 9, .1, 1100); if (n === 3 || n === 5) { const e = document.createElement('b'); e.textContent = 'Leader'; e.style.cssText = 'position:absolute;right:1.4rem;bottom:1rem;font:600 2.8rem/1 var(--display);opacity:.7'; VW.box.append(e); } ctx.hud.players(ps, { digits: 5 });
+  ctx.layout(null, { kind: 'wheel', hint: 'Turn to bank, tip to dive or climb', buttons: [{ id: 'boost', label: 'BOOST', sub: 'hold', side: 'right' }], meter: { value: 1, label: 'Boost' }, touch: { mode: 'fly', hint: 'Left thumb flies: pull down to climb, push up to dive. BOOST for speed.' } });
+  let live = false, over = false, T = ringsM ? 80 : 90, late = false, meterT = 0, bolt = 6; const wind = A.loop('wind'), up = V(0, 1, 0), q = V();
+  (async () => { ctx.hud.banner({ rings: 'Ring Run', stars: 'Star Hunt', canyon: 'Canyon' }[mode], { sub: ringsM ? 'First through a ring scores double' : canyon ? 'Stay off the walls' : 'Grab every star you can', ms: 2400 }); await ctx.wait(2.7); await ctx.hud.countdown(3); live = true; A.music.play('chill'); })();
+  const add = (f, v) => { f.score += v; ctx.hud.score(f.p, f.score); };
+  function crash(f) {
+    A.sfx('boom'); ctx.buzz(f.p, 'bad'); st.particles.burst(f.pos, { n: 60, colors: [0xffffff, 0xffb84d, f.p.color.hex], speed: 12, life: 1 }); VW.say(f.i, canyon ? 'Crashed' : 'Splash! Back up', 'bad'); ctx.tell(f.p, canyon ? 'Crashed! Cheer the others on' : 'Crashed: climb sooner', 'bad', 1800);
+    if (canyon) { f.out = true; f.g.visible = false; f.tl.visible = f.tr.visible = false; ctx.hud.out(f.p); ctx.layout(f.p, { kind: 'watch', text: 'Out of the canyon', sub: 'Cheer the others on', cheer: true }); if (F.every((o) => o.out)) setTimeout(end, 1400); return; }
+    f.crash = 1.6; f.pos.y = Math.max(30, f.pos.y + 14); f.pitch = 0; f.bank = 0; f.score = Math.max(0, f.score - 50); ctx.hud.score(f.p, f.score);
   }
   function end() {
-    if (over) return; over = true; wind && wind.stop(); A.music.stop(.8); ctx.hud.timer(null);
-    const ranking = ps.map((p) => { const s = S.get(p); return { p, score: s.score, line: mode === 'rings' ? `${s.rings} rings · ${Math.round(s.dist)} m` : mode === 'stars' ? `${s.stars} stars` : `${Math.round(s.dist)} m through the canyon`, best: ctx.best(p, s.score) }; }).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
+    if (over) return; over = true; live = false; wind && wind.stop(); A.music.stop(.8); ctx.hud.timer(null); ctx.hud.banner(canyon ? 'Canyon closed' : 'Time!', { ms: 1200 });
+    ctx.finish({ ranking: F.map((f) => ({ p: f.p, score: Math.round(f.score), line: ringsM ? `${f.rings} rings · ${f.firsts} first · ${f.perfect} perfect` : canyon ? `${Math.round(f.dist)} m · ${f.rings} rings` : `${f.stars} stars`, best: ctx.best(f.p, Math.round(f.score)) })).sort((a, b) => b.score - a.score) });
   }
-  (async () => { ctx.hud.banner({ rings: 'Ring Run', stars: 'Star Hunt', canyon: 'Canyon' }[mode], { sub: 'One flight each', ms: 2000 }); await ctx.wait(2.2); startFlight(); })();
-
   return {
     update(dt) {
-      if (F) {
-        const p = cur();
-        if (F.live) {
-          const steer = clamp(p.m.steer, -1.2, 1.2), lean = clamp(p.m.lean, -.9, .9);
-          F.bank += (steer * 1.05 - F.bank) * (1 - Math.exp(-dt * 5));
-          F.pitch += (-lean * .8 - F.pitch) * (1 - Math.exp(-dt * 4));
-          F.yaw -= F.bank * .95 * dt;
-          const boost = ctx.btn(p, 'boost') ? 1 : 0; F.boost += (boost - F.boost) * dt * 3;
-          F.speed = (24 + 18 * F.boost) * (.85 + .15 * D);
-          const dir = new THREE.Vector3(Math.sin(F.yaw) * Math.cos(F.pitch), Math.sin(F.pitch), -Math.cos(F.yaw) * Math.cos(F.pitch));
-          F.pos.addScaledVector(dir, F.speed * dt); F.pos.y = clamp(F.pos.y, .5, 95);
-          S.get(p).dist += F.speed * dt;
-          F.crashT = Math.max(0, F.crashT - dt);
-          if (F.crashT <= 0) {
-            if (F.pos.y < 1.2) crash();
-            for (const is of islands) { const d = Math.hypot(F.pos.x - is.x, F.pos.z - is.z); if (d < is.r && F.pos.y < is.h * (1 - d / is.r) + 1) { crash(); break; } }
-            if (mode === 'canyon') { let best = null; for (const w of walls) { const rel = F.pos.clone().sub(w.a); const t = rel.dot(w.dir); if (t >= -2 && t <= w.len + 2) { const lat = Math.abs(rel.dot(w.side)); if (!best || lat < best) best = lat; } } if (best == null || best > walls[0].hw - 1.2) crash(); }
-          }
-          const nextRing = rings.find((r) => !r.passed && !r.missed); if (nextRing !== F.next) { if (F.next && !F.next.passed && !F.next.missed) F.next.m.material = ringMat(INK.gold); F.next = nextRing; if (nextRing) nextRing.m.material = ringMat(INK.pink); }
-          for (const r of rings) { if (r.passed || r.missed) continue; const rel = F.pos.clone().sub(r.p); const along = rel.dot(r.n); if (along > 0 && along < 4) { const off = rel.clone().sub(r.n.clone().multiplyScalar(along)).length(); if (off < r.r) { r.passed = true; r.m.material = ringMat(INK.green); const s = S.get(p); s.rings++; F.time += mode === 'rings' ? 3.2 / D : 0; ctx.hud.score(p, s.rings * 100); A.sfx('coin', { pitch: 1 + (s.rings % 8) * .05 }); ctx.buzz(p, 25); st.particles.burst(r.p, { n: 30, colors: [0xffb000, 0xffffff], speed: 8 }); } else if (along > 1) { r.missed = true; r.m.material = ringMat(0x777777); } } }
-          for (const s2 of stars) { if (s2.taken) continue; if (s2.m.position.distanceTo(F.pos) < (s2.gold ? 7 : 5.5)) { s2.taken = true; s2.m.visible = false; const s = S.get(p); s.stars++; s.score += s2.gold ? 50 : 10; ctx.hud.score(p, s.score); A.sfx('coin', { pitch: s2.gold ? 1.4 : 1 }); ctx.buzz(p, 20); } s2.core.rotation.y += dt * 2; }
-          if (mode !== 'canyon') { F.time -= dt; ctx.hud.timer(F.time); if (F.time <= 0) finishFlight(mode === 'rings' ? 'Out of time' : 'Time!'); }
-          else ctx.hud.timer(Math.round(S.get(p).dist), { label: 'metres' });
-          wind && wind.set({ pitch: F.speed / 40, vol: .06 + F.boost * .08 });
-        }
-        plane.position.copy(F.pos); plane.rotation.set(F.pitch, F.yaw, -F.bank * .9, 'YXZ');
-        const back = new THREE.Vector3(Math.sin(F.yaw), 0, -Math.cos(F.yaw)).multiplyScalar(-11);
-        const want = F.pos.clone().add(back).add(new THREE.Vector3(0, 3.4, 0));
-        camera.position.lerp(want, 1 - Math.exp(-dt * 4));
-        { const tgt = (F.next && F.next.p) || (stars.filter((q) => !q.taken).sort((a, b) => a.m.position.distanceTo(F.pos) - b.m.position.distanceTo(F.pos))[0] || {}).m?.position;
-          const ahead = F.pos.clone().add(new THREE.Vector3(Math.sin(F.yaw) * 9, 2.4, -Math.cos(F.yaw) * 9));
-          guide.visible = !!tgt && F.live; if (tgt) { guide.position.copy(ahead); const d = tgt.clone().sub(ahead).normalize(); guide.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); guide.material.opacity = .55 + Math.sin(ctx.time * 6) * .25; } } camera.lookAt(F.pos.clone().add(new THREE.Vector3(Math.sin(F.yaw) * 10, 1, -Math.cos(F.yaw) * 10)));
-        camera.fov = 62 + F.boost * 10; camera.updateProjectionMatrix();
+      if (live) {
+        if (!canyon) { T -= dt; ctx.hud.timer(T); ctx.heat(1 - T / 100); if (T < 20 && !late) { late = true; if (ringsM) { for (const r of rings) if (F.some((f) => rings.indexOf(r) > f.next + 1)) { r.hot = true; r.m.material = M.hot; } ctx.hud.banner('Fire rings: triple points', { ms: 1500, tone: 'good' }); } else { for (let i = 0; i < 60; i++) star(true); ctx.hud.banner('Star shower!', { ms: 1500, tone: 'good' }); } A.sfx('power'); } if (T <= 0) end(); } else ctx.heat(Math.max(...F.map((f) => f.dist)) / 2500);
       }
-      st.render(dt);
+      for (const f of F) {
+        if (f.out) continue; const p = f.p, pull = ctx.pull(p), tgt = ringsM || canyon ? rings[f.next] : nearest(f);
+        const steer = live ? clamp(p.m.steer, -1.1, 1.1) : 0, lean = live ? clamp(p.m.lean, -.95, .95) : 0; let wantYaw = 0, wantP = 0;
+        if (tgt) { q.copy(tgt.p || tgt.g.position).sub(f.pos); const dist = q.length(), ang = Math.atan2(q.x, -q.z) - f.yaw, a = Math.atan2(Math.sin(ang), Math.cos(ang)); if (Math.abs(a) < .75 && dist > 6) { wantYaw = a * pull * (dist < 70 ? 1.1 : .35); wantP = (Math.asin(clamp(q.y / dist, -1, 1)) - f.pitch) * pull * (dist < 70 ? 1.4 : .5); } }
+        f.bank += (steer * 1.1 - f.bank) * (1 - Math.exp(-dt * 8)); f.pitch += ((-lean * .85 - f.pitch) * (Math.abs(lean) < .04 ? .6 : 1) + wantP * (1 - Math.abs(lean) * .7)) * (1 - Math.exp(-dt * 6)); f.yaw += (f.bank * 1.12 + wantYaw * (1 - Math.abs(steer) * .6)) * dt;
+        const on = live && ctx.btn(p, 'boost') && f.fuel > .02 ? 1 : 0; f.fuel = clamp(f.fuel + (on ? -dt / 3.2 : dt / 9), 0, 1); f.boost += (on - f.boost) * (1 - Math.exp(-dt * 5)); const spd = live ? (25 + 19 * f.boost + (canyon ? Math.min(16, f.dist / 170) : 0)) * (.85 + .15 * D) : 0;
+        f.dir.set(Math.sin(f.yaw) * Math.cos(f.pitch), Math.sin(f.pitch), -Math.cos(f.yaw) * Math.cos(f.pitch)); f.pos.addScaledVector(f.dir, spd * dt); f.pos.y = clamp(f.pos.y, .4, canyon ? 62 : 110); if (!ringsM && !canyon) { const d = Math.hypot(f.pos.x, f.pos.z); if (d > 460) { f.yaw += dt * 1.6; f.pos.x *= 459 / d; f.pos.z *= 459 / d; } }
+        f.crash = Math.max(0, f.crash - dt);
+        if (live) {
+          f.dist += spd * dt; if (canyon) { const v = Math.floor(f.dist / 2) + f.rings * 50 + f.perfect * 50; if (v !== f.score) { f.score = v; ctx.hud.score(p, v); } VW.text(f.i, `${Math.round(f.dist)} m`); }
+          if (f.crash <= 0) { if (f.pos.y < .9) crash(f); else for (const o of islands) if (Math.abs(o.x - f.pos.x) < o.r && Math.abs(o.z - f.pos.z) < o.r && f.pos.y < ground(o, f.pos.x, f.pos.z) + .7) { crash(f); break; } if (canyon && !f.out) { let lat = 1e9, hw = 1; for (const w of walls) { q.copy(f.pos).sub(w.a); const t = q.x * w.dir.x + q.z * w.dir.z; if (t >= -4 && t <= w.len + 4) { const l = Math.abs(q.x * w.side.x + q.z * w.side.z); if (l < lat) { lat = l; hw = w.hw; } } } if (lat === 1e9) { if (f.dist > 170) crash(f); } else if (lat > hw - .6 + f.pos.y * .06) crash(f); else if (lat > hw * .75 && (f.near || 0) < ctx.time) { f.near = ctx.time + 1.2; ctx.tell(p, 'Too close to the wall', 'now', 700); } } }
+          if (f.out) continue;
+          const r = rings[f.next]; if (r) { q.copy(f.pos).sub(r.p); const al = q.dot(r.n); if (al > 0) { const off = q.addScaledVector(r.n, -al).length(); f.next++; if (off < r.r * 1.12 * (ctx.ease(p) > 1 ? 1.2 : 1)) { const first = !r.first; if (first) { r.first = p; r.m.material = M.off; } f.rings++; f.fuel = Math.min(1, f.fuel + .35); const perfect = off < r.r * .36, v = (first && n > 1 ? 200 : 100) * (r.hot ? 3 : 1) + (perfect ? 50 : 0); if (first) f.firsts++; if (!canyon) add(f, v); if (perfect) f.perfect++; A.sfx(perfect ? 'perfect' : 'coin', { pitch: 1 + (f.rings % 8) * .05, vol: .6 }); ctx.buzz(p, perfect ? 'perfect' : 'hit'); VW.say(f.i, perfect ? `Perfect +${v}` : first && n > 1 ? `First! +${v}` : `+${v}`, 'good'); st.particles.burst(r.p, { n: 26, colors: [0xf6c453, 0xffffff], speed: 9 }); } else { VW.say(f.i, 'Missed', 'bad'); ctx.tell(p, 'Missed the ring', 'bad', 700); } } } else if (ringsM && f.next >= rings.length) f.next = rings.length;
+          for (const s of stars) if (!s.taken && s.g.position.distanceTo(f.pos) < (s.gold ? 7 : 5.8) * (ctx.ease(p) > 1 ? 1.25 : 1)) { s.taken = true; s.g.visible = false; f.stars++; add(f, s.gold ? 30 : 10); f.fuel = Math.min(1, f.fuel + .1); A.sfx('coin', { pitch: s.gold ? 1.4 : 1, vol: .5 }); ctx.buzz(p, 'tap'); VW.say(f.i, s.gold ? '+30' : '+10', 'good'); }
+        }
+        const g = f.g; g.position.copy(f.pos); g.rotation.set(f.pitch, -f.yaw, -f.bank * .95, 'YXZ'); g.visible = !(f.crash > 0 && Math.floor(ctx.time * 12) % 2); g.updateMatrixWorld(); const k = .25 + f.boost * .75; f.tl.push(V(-5.4, .1, .2).applyMatrix4(g.matrixWorld), V(-5.05, .1, .3).applyMatrix4(g.matrixWorld), k); f.tr.push(V(5.4, .1, .2).applyMatrix4(g.matrixWorld), V(5.05, .1, .3).applyMatrix4(g.matrixWorld), k);
+        const want = V(f.pos.x - Math.sin(f.yaw) * 11.5, f.pos.y + 3.5 - f.pitch * 3, f.pos.z + Math.cos(f.yaw) * 11.5); if (!f.camP) f.camP = want.clone(); f.camP.lerp(want, 1 - Math.exp(-dt * 6)); f.camP.y = Math.max(1.2, f.camP.y); f.cam.position.copy(f.camP); f.cam.up.set(Math.sin(f.bank * .22), 1, 0).normalize(); f.cam.lookAt(f.pos.x + Math.sin(f.yaw) * 10, f.pos.y + 1 + f.pitch * 7, f.pos.z - Math.cos(f.yaw) * 10); const fov = (n > 2 ? 66 : 60) + f.boost * 14; if (Math.abs(f.cam.fov - fov) > .3) { f.cam.fov = fov; f.cam.updateProjectionMatrix(); }
+        const t2 = ringsM || canyon ? rings[f.next] : nearest(f); f.guide.visible = !!t2 && live; f.halo.visible = !!(t2 && t2.p); if (t2) { const tp = t2.p || t2.g.position; f.guide.position.set(f.pos.x + Math.sin(f.yaw) * 8, f.pos.y + 3.1, f.pos.z - Math.cos(f.yaw) * 8); f.guide.quaternion.setFromUnitVectors(up, q.copy(tp).sub(f.guide.position).normalize()); if (t2.p) { f.halo.position.copy(tp); f.halo.quaternion.copy(t2.g.quaternion); f.halo.scale.setScalar(t2.r + 1.1 + Math.sin(ctx.time * 6) * .25); } }
+        if (ringsM) VW.text(f.i, `Ring ${f.next}`);
+      }
+      for (const r of rings) if (r.sway) { const o = Math.sin(ctx.time * .9 + r.sway.x) * 7; r.p.set(r.sway.x + r.n.z * o, r.sway.y, r.sway.z - r.n.x * o); r.g.position.copy(r.p); } for (const s of stars) if (!s.taken) s.g.children[0].rotation.y += dt * 2;
+      meterT -= dt; if (meterT <= 0) { meterT = .2; for (const f of F) if (!f.out) ctx.set(f.p, { meter: { value: f.fuel, label: 'Boost' } }); }
+      const lead = F.filter((f) => !f.out).sort((a, b) => b.score - a.score)[0] || F[0], oa = ctx.time * .35; orbit.position.set(lead.pos.x + Math.cos(oa) * 17, Math.max(2, lead.pos.y + 4), lead.pos.z + Math.sin(oa) * 17); orbit.lookAt(lead.pos); st.camera.position.copy(lead.cam.position); sea.position.set(lead.pos.x, 0, lead.pos.z); sea.material.normalMap.offset.set(lead.pos.x / 2600 * 90, -lead.pos.z / 2600 * 90); sea.tick(0); sunS.position.copy(lead.cam.position).add(sunD); if (rain) { rain.tick(dt); bolt -= dt; if (bolt < 0) { bolt = rand(5, 12); st.hemi.intensity = 4; A.sfx('boom', { pitch: .35, vol: .35 }); } st.hemi.intensity += (.5 - st.hemi.intensity) * dt * 6; }
+      wind && wind.set({ pitch: .7 + Math.max(...F.map((f) => f.boost)) * .5, vol: live ? .05 + lead.boost * .05 : .02 });
+      if (n === 1) { st.camera.quaternion.copy(F[0].cam.quaternion); st.camera.layers.enable(1); if (st.camera.fov !== F[0].cam.fov) { st.camera.fov = F[0].cam.fov; st.camera.updateProjectionMatrix(); } st.camera.far = 1100; st.render(dt); } else st.renderSplit(dt, F.map((f) => f.cam), orbit);
     },
-    onButton(p, id, down) { if (id === 'level' && down && p === cur()) { ctx.buzz(p, 20); } },
-    destroy() { wind && wind.stop(); },
+    onCheer(p) { A.sfx('cheer', { vol: .3 }); void p; }, onPause() { wind && wind.set({ vol: 0 }); }, destroy() { wind && wind.stop(); },
   };
+  function nearest(f) { let b = null, d = 1e9; for (const s of stars) { if (s.taken) continue; q.copy(s.g.position).sub(f.pos); const l = q.length(), a = q.dot(f.dir) / l, k = l * (a > .5 ? 1 : 2.4); if (k < d) { d = k; b = s; } } return b; }
 }

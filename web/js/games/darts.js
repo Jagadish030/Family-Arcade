@@ -1,149 +1,76 @@
-/* Bullseye: darts. Hold AIM, point at the board (your hand sways a little), then flick the phone
-   forward to throw. A gentle flick lands low, a hard one high; about 2 g is straight.
-   301 (exactly zero, bust resets the turn) · Round the Clock (1-20 then bull) · High Score (8 rounds). */
-import { C, W, H, uiText, letter, drawMark, keyCircle, arena, card } from '../tv/fx2d.js';
-import { clamp, rand } from '../core/util.js';
+/* Bullseye: a real dartboard. Point at the board, hold AIM to steady your hand, flick the phone forward to throw. Your aim
+   is taken from just before the flick, so throwing does not move it. Waiting players call the round for a steadier hand.
+   301 (exactly zero) · Round the Clock (1 to 20, then the bull) · High Score (8 rounds) · Moving Targets (45 s, all at once). */
+import { THREE, glowSprite, textTexture } from '../tv/stage3d.js';
+import { V, mat, mesh, still, canvasTex, plankTex, finish, glowOf, backdrop, streak } from '../tv/kit.js';
+import { clamp, rand, pick } from '../core/util.js';
 
-const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
-const B = { x: 960, y: 560, R: 380 };                           // board centre, double-ring outer radius
-const RING = { ib: .037, ob: .094, ti: .582, to: .629, di: .953, do: 1 }; // regulation proportions
-
-export function scoreAt(x, y) {
-  const dx = x - B.x, dy = y - B.y, r = Math.hypot(dx, dy) / B.R;
-  if (r > RING.do) return { v: 0, m: 0, n: 0, label: 'Miss' };
-  if (r < RING.ib) return { v: 50, m: 2, n: 25, label: 'Bull!' };
-  if (r < RING.ob) return { v: 25, m: 1, n: 25, label: '25' };
-  let a = Math.atan2(dx, -dy) * 180 / Math.PI; if (a < 0) a += 360; const n = ORDER[Math.floor(((a + 9) % 360) / 18)];
-  if (r >= RING.ti && r <= RING.to) return { v: n * 3, m: 3, n, label: `Triple ${n}` };
-  if (r >= RING.di) return { v: n * 2, m: 2, n, label: `Double ${n}` };
-  return { v: n, m: 1, n, label: String(n) };
-}
+const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5], R = 2.98, RING = { ib: .042, ob: .105, ti: .572, to: .636, di: .94, do: 1 }, Z = -2;
+/** what a dart at (x,y) from the middle (up is +) is worth */
+export function scoreAt(x, y) { const r = Math.hypot(x, y) / R; if (r > RING.do) return { v: 0, m: 0, n: 0, label: 'Miss' }; if (r < RING.ib) return { v: 50, m: 2, n: 25, label: 'Bullseye' }; if (r < RING.ob) return { v: 25, m: 1, n: 25, label: '25' }; let a = Math.atan2(x, y) * 180 / Math.PI; if (a < 0) a += 360; const n = ORDER[Math.floor(((a + 9) % 360) / 18)]; if (r >= RING.ti && r <= RING.to) return { v: n * 3, m: 3, n, label: `Triple ${n}` }; if (r >= RING.di) return { v: n * 2, m: 2, n, label: `Double ${n}` }; return { v: n, m: 1, n, label: String(n) }; }
+const spot = (n, k) => { if (n === 25) return [0, 0]; const a = ORDER.indexOf(n) * 18 * Math.PI / 180, r = R * k; return [Math.sin(a) * r, Math.cos(a) * r]; };
 
 export default async function create(ctx) {
-  const cv = ctx.canvas2d(), ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode;
-  const S = new Map(ps.map((p) => [p, { left: 301, total: 0, clock: 1, darts: 0, hitsList: [], done: false, turnStart: 301, bestTurn: 0, finishedAt: 0 }]));
-  ctx.hud.players(ps, { digits: 3, label: mode === '301' ? 'left' : mode === 'clock' ? 'target' : 'total' });
-  for (const p of ps) ctx.hud.score(p, mode === '301' ? 301 : mode === 'clock' ? 1 : 0);
-  const board = document.createElement('canvas'); board.width = W; board.height = H; paintBoard(board.getContext('2d'));
-  const maxRounds = mode === 'high' ? 8 : mode === 'clock' ? 14 : 12;
-  let round = 1, turn = 0, cur = null, dartsThisTurn = 0, phase = 'intro', inFlight = null, aimHeld = false, sway = 0;
-  const stuck = []; // darts on the board this turn
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode, mv = mode === 'move', st = ctx.stage3d({ fov: 38, bg: 0x0d1018, fogFar: 0, hdr: 'night', shadows: 7 }), { scene, camera } = st, eye = V(0, .25, 11), look = V(0, 0, Z); camera.position.copy(eye); camera.lookAt(look); st.recOn = true; st.sun.position.set(-3, 9, 9); st.sun.intensity = 2.9; st.hemi.intensity = .9;
+  buildRoom(); const BY = -.3, bd = still(new THREE.Group()); bd.position.set(0, BY, Z); if (!mv) { board(); scene.add(bd); }
+  const S = new Map(ps.map((p) => [p, { left: 301, total: 0, clock: 1, done: false, fin: 0, start: 301, bestTurn: 0, turn: 0, lucky: false, call: -1, x: .5, y: .5, hits: 0, thrown: 0, cd: 0, combo: 0, trip: 0, near: 0 }])); ctx.hud.players(ps, { digits: 3, label: { 301: 'left', clock: 'target', high: 'total', move: 'points' }[mode] }); for (const p of ps) ctx.hud.score(p, mode === '301' ? 301 : mode === 'clock' ? 1 : 0);
+  const darts = [], fly = [], rounds = { high: 8, clock: 10, 301: 10 }[mode] || 1; let round = 1, turn = 0, cur = null, n = 0, phase = 'intro', sway = 0, zoom = 0, time = 45, wave = 0, tg = [], big = null, over = false, idle = 0; const ring = glowSprite(0xffd23f, 1, .0); ring.userData.still = true; scene.add(ring);
+  const aimL = () => ({ kind: 'buttons', hint: 'Hold AIM, then flick the phone forward', buttons: [{ id: 'aim', label: 'AIM', sub: 'hold, then flick', round: true }], touch: { mode: 'throw', aimBtn: 'aim', hide: ['aim'], label: 'Drag to aim · flick up to throw', hint: 'Drag to aim at the board, then flick your finger up' } });
+  if (!mv && ctx.hud.movesEl) ctx.hud.movesEl.classList.add('side'); // never over the board
+  (async () => { ctx.hud.banner({ 301: '301', clock: 'Round the Clock', high: 'High Score', move: 'Moving Targets' }[mode], { sub: mv ? '45 seconds. Everyone throws at once.' : { 301: 'Get to exactly zero', clock: 'Hit 1 to 20 in order, then the bull', high: 'Eight rounds of three darts' }[mode], ms: 2300 }); A.music.play(mv ? 'action' : 'tension'); await ctx.wait(2.5); if (mv) { ctx.layout(null, aimL()); await ctx.hud.countdown(3); phase = 'move'; } else startTurn(); })();
 
-  (async () => {
-    ctx.hud.banner(mode === '301' ? '301' : mode === 'clock' ? 'Round the Clock' : 'High Score', { sub: 'Hold AIM, then flick the phone forward to throw', ms: 2400 });
-    A.music.play('chill'); await ctx.wait(2.6); startTurn();
-  })();
-
-  function aimLayout(p) { ctx.layout(p, { kind: 'buttons', hint: 'Hold AIM, point at the board, flick forward to throw.', buttons: [{ id: 'aim', label: 'AIM', sub: 'hold, then flick', round: true }], touch: { mode: 'throw', aimBtn: 'aim', hide: ['aim'], label: 'Drag to aim · flick up to throw', hint: 'Drag to aim at the board, then flick up the pad. A medium flick flies straight; soft drops low, hard flies high.' } }); }
+  /* ---------- turns ---------- */
   function startTurn() {
-    cur = ps[turn]; const s = S.get(cur); s.turnStart = s.left; dartsThisTurn = 0; stuck.length = 0; phase = 'aim';
-    ctx.hud.active(cur);
-    for (const p of ps) if (p === cur) aimLayout(p); else ctx.layout(p, { kind: 'watch', text: `${cur.name} is throwing`, sub: 'Your turn is coming up.' });
-    ctx.hud.prompt(`${cur.name} · round ${round} of ${maxRounds}`, mode === '301' ? `${s.left} to go` : mode === 'clock' ? `Aim for ${s.clock === 21 ? 'the bull' : s.clock}` : '3 darts');
-    A.sfx('select');
+    if (over) return; cur = ps[turn]; const s = S.get(cur); s.start = s.left; s.turn = 0; n = 0; idle = 0; for (const d of darts.splice(0)) scene.remove(d.g); phase = 'aim'; ctx.hud.active(cur); ctx.layout(cur, aimL()); const want = need(s); ctx.tell(cur, mode === '301' ? `${s.left} to go${want ? `: try ${want[2]}` : ''}` : mode === 'clock' ? `Hit ${s.clock > 20 ? 'the bull' : s.clock}` : 'Three darts', 'now', 2200); if (s.lucky) ctx.tell(cur, 'Lucky hand: extra steady', 'good', 1600);
+    for (const p of ps) if (p !== cur) { S.get(p).call = -1; ctx.layout(p, { kind: 'choices', hint: `What will ${cur.name} score? Right = a steadier hand on your turn`, choices: mode === 'clock' ? ['No hits', 'One hit', 'Two or three'] : ['Under 30', '30 to 59', '60 or more'], noCenter: true }); } ctx.hud.corner(`${cur.name} · round ${round} of ${rounds}`); ctx.heat(round / rounds); A.sfx('select');
   }
-  function nextTurn() {
-    if (over()) return end();
-    let n = 0; do { turn = (turn + 1) % ps.length; if (turn === 0) round++; n++; } while (S.get(ps[turn]).done && n <= ps.length);
-    if (round > maxRounds || over()) return end();
-    setTimeout(startTurn, 300);
-  }
-  function over() { return ps.every((p) => S.get(p).done) || (mode !== 'high' && ps.some((p) => S.get(p).done) && ps.length === 1); }
+  const need = (s) => { if (mode === 'clock') { const p = spot(Math.min(25, s.clock > 20 ? 25 : s.clock), .78); return [...p, String(s.clock)]; } if (mode !== '301' || s.left > 60 && s.left !== 50) return null; const v = s.left; if (v === 50) return [0, 0, 'the bull']; if (v <= 20) return [...spot(v, .78), String(v)]; if (v % 2 === 0 && v <= 40) return [...spot(v / 2, .97), `double ${v / 2}`]; if (v % 3 === 0) return [...spot(v / 3, .604), `triple ${v / 3}`]; return null; };
+  function next() { if (over) return; const s = S.get(cur); s.bestTurn = Math.max(s.bestTurn, s.turn); const g = mode === 'clock' ? Math.min(2, s.turn) : s.turn < 30 ? 0 : s.turn < 60 ? 1 : 2; s.lucky = false; for (const p of ps) { const q = S.get(p); if (p !== cur && q.call === g) { q.lucky = true; ctx.tell(p, 'Right! Steadier hand next turn', 'good', 1800); ctx.buzz(p, 'ready'); } } const all = ps.every((p) => S.get(p).done); if (all) return end(); let k = 0; do { turn = (turn + 1) % ps.length; if (!turn) { round++; if (ps.some((p) => S.get(p).done) || round > rounds) return end(); } k++; } while (S.get(ps[turn]).done && k <= ps.length); startTurn(); }
+  const soon = (sec = 1.5) => { phase = 'wait'; ctx.wait(sec).then(next); };
+  function end() { if (over) return; over = true; phase = 'over'; A.music.stop(.8); ctx.hud.timer(null); ctx.hud.corner(''); ctx.finish({ ranking: ps.map((p) => { const s = S.get(p); if (mode === '301') return { p, score: s.done ? 10000 - s.fin : 301 - s.left, display: s.left, line: s.done ? `Checked out in round ${Math.floor(s.fin / 10)}` : `${s.left} left · best turn ${s.bestTurn}` }; if (mode === 'clock') return { p, score: s.done ? 10000 - s.fin : s.clock, display: Math.min(s.clock - 1, 21), line: s.done ? `Finished in round ${Math.floor(s.fin / 10)}` : `Reached ${s.clock}` }; return { p, score: s.total, line: mv ? `${s.hits} hits from ${s.thrown} darts` : `Best turn ${s.bestTurn} · ${s.trip} triples and bulls`, best: ctx.best(p, s.total) }; }).sort((a, b) => b.score - a.score) }); }
 
-  function throwDart(g) {
-    if (phase !== 'aim' || inFlight) return;
-    const p = cur; const [ux, uy] = p.m.screen();
-    const ax = B.x + (ux - .5) * B.R * 2.6 + Math.sin(sway * 1.7) * swayAmp(), ay = B.y + (uy - .5) * B.R * 2.2 + Math.cos(sway * 2.3) * swayAmp();
-    const ideal = 2.0, drop = clamp((ideal - g) * 85, -160, 220);
-    const scatter = (D - .7) * 10;
-    const tx = ax + rand(-scatter, scatter), ty = ay + drop + rand(-scatter, scatter);
-    inFlight = { x0: W / 2 + (ux - .5) * 300, y0: H + 120, tx, ty, t: 0, p };
-    A.sfx('whoosh', { pitch: 1.4 });
+  /* ---------- throwing ---------- */
+  const shake = (p) => { const s = S.get(p); return (.16 * D * (ctx.btn(p, 'aim') ? .22 : 1) * (s.lucky ? .45 : 1)) / ctx.ease(p); }, world = (u, v) => (mv ? [(u - .5) * 13.4, (.5 - v) * 7.6] : [(u - .5) * R * 3.9, BY + (.5 - v) * R * 3.1]);
+  function throwDart(p, ev) {
+    const s = S.get(p); if (mv ? phase !== 'move' || s.cd > 0 : phase !== 'aim' || p !== cur || fly.length) return; const [u, v] = p.m.evScreen(ev), a = shake(p), i = ps.indexOf(p); let [x, y] = world(clamp(u, -.02, 1.02), clamp(v, -.02, 1.02)); x += Math.sin(sway * 1.7 + i) * a; y += Math.cos(sway * 2.3 + i) * a; const g = ev.e === 'swing' ? (ev.spd || 400) / 250 : ev.g || 2, off = g < 1.15 ? g - 1.15 : g > 3.6 ? Math.min(1, (g - 3.6) * .3) : 0; y += off * .55 * D; const sc = .05 * D / ctx.ease(p); x += rand(-sc, sc); y += rand(-sc, sc); if (!mv) { const w = need(s), q = ctx.pull(p); if (w) { const dx = w[0] - x, dy = w[1] + BY - y, d = Math.hypot(dx, dy); if (d < .7) { x += dx * q * .7; y += dy * q * .7; } } } else for (const t of tg) if (t.on) { const lx = t.g.position.x + t.vx * .24 - x, ly = t.g.position.y - y, d = Math.hypot(lx, ly); if (d < t.r * 1.5) { x += lx * ctx.pull(p) * .5; y += ly * ctx.pull(p) * .5; break; } }
+    const d = dart(p); d.position.set((u - .5) * 3, -2.4, 9.6); scene.add(d); fly.push({ p, d, a: d.position.clone(), b: V(x, y, Z + (mv ? .3 : .16)), t: 0, len: mv ? .24 : .34, st: streak(scene, glowOf(p), 9), good: off === 0 }); if (off) ctx.tell(p, off < 0 ? 'Too gentle: it dropped' : 'Too hard: it flew high', 'bad', 1100); A.sfx('whoosh', { pitch: 1.4 }); ctx.buzz(p, 'tap'); s.thrown++; s.cd = .42; idle = 0; if (!mv) { phase = 'fly'; const r = scoreAt(x, y - BY); zoom = r.m === 3 || r.v >= 50 || (mode === '301' && s.left === r.v) ? 1 : 0; if (zoom) ctx.slow(.35, .7); }
   }
-  function swayAmp() { return 10 * D + (aimHeld ? 0 : 0); }
+  function dart(p) { const g = new THREE.Group(), m = finish(p), steel = mat(0xc8ced8, .2, 1); mesh(new THREE.ConeGeometry(.018, .34, 8), steel, 0, 0, -.17, g).rotation.x = -Math.PI / 2; const b = mesh(new THREE.CylinderGeometry(.05, .04, .5, 14), steel, 0, 0, -.55 + .97, g); b.rotation.x = Math.PI / 2; b.position.z = .24; for (let i = 0; i < 5; i++) { const r = mesh(new THREE.TorusGeometry(.048, .007, 5, 14), mat(0x3b4250, .4, .9), 0, 0, .1 + i * .07, g, false); void r; } const s = mesh(new THREE.CylinderGeometry(.022, .026, .42, 8), mat(0x14171e), 0, 0, .68, g); s.rotation.x = Math.PI / 2; const f = new THREE.Shape(); f.moveTo(0, 0); f.lineTo(.13, .12); f.lineTo(.13, .36); f.lineTo(0, .42); const fg = new THREE.ShapeGeometry(f), fm = m.clone(); fm.side = THREE.DoubleSide; for (let i = 0; i < 4; i++) { const h = new THREE.Group(); h.rotation.z = i * Math.PI / 2 + .78; const q = mesh(fg, fm, 0, 0, .8, h); q.rotation.x = Math.PI / 2; g.add(h); } g.scale.setScalar(mv ? .95 : 1.05); return g; }
+  function land(f) {
+    const p = f.p, s = S.get(p), d = f.d; f.st.removeFromParent(); d.position.copy(f.b); d.rotation.set(rand(.05, .16), rand(-.1, .1), rand(0, 3)); darts.push({ g: d, t: 0, wob: .25 }); if (mv) return hitMove(f, s); const lx = f.b.x, ly = f.b.y - BY, r = scoreAt(lx, ly), [x, y] = st.project(f.b); n++; A.sfx(r.v ? 'dart' : 'miss'); ctx.buzz(p, r.v ? 'hit' : 'bad'); let label = r.label, good = r.v > 0; if (r.m === 3 || r.v >= 50) { s.trip++; st.particles.burst(f.b.clone(), { n: 60, colors: [0xffd23f, 0xffffff], speed: 5, life: .8 }); A.sfx('coin'); A.sfx('cheer', { vol: .5 }); }
+    if (mode === '301') { const l = s.left - r.v; if (l < 0) { s.left = s.start; ctx.hud.score(p, s.left); ctx.pop(x, y - .08, 'Bust', { size: 1.5, color: '#ff8a7d' }); A.sfx('lose'); ctx.tell(p, `Bust: back to ${s.left}`, 'bad', 1800); s.turn = 0; return soon(); } s.left = l; s.turn += r.v; ctx.hud.score(p, l); if (!l) { s.done = true; s.fin = round * 10 + n; ctx.perfect(p, 'Checkout!', x, y - .1); A.sfx('fanfare'); film(f.b); return soon(3.4); } }
+    else if (mode === 'clock') { const w = s.clock > 20 ? 25 : s.clock; if (r.n === w) { const by = w < 20 ? r.m : 1; s.clock = w === 25 ? 22 : Math.min(21, s.clock + by); s.turn++; label = w === 25 ? 'Round the clock!' : by > 1 ? `${w} done, skip ${by - 1}!` : `${w} done`; ctx.hud.score(p, Math.min(s.clock, 21)); if (s.clock > 21) { s.done = true; s.fin = round * 10 + n; ctx.perfect(p, label, x, y - .1); film(f.b); return soon(3.4); } } else good = false; }
+    else { s.total += r.v; s.turn += r.v; ctx.hud.score(p, s.total); }
+    if (good && (r.m === 3 || r.v >= 50) && f.good) ctx.perfect(p, label, x, y - .08); else ctx.pop(x, y - .08, label, { size: good ? 1.2 : .9, color: good ? '#ffd23f' : '#c9d1ee' }); if (n >= 3) { if (mode !== 'clock' && s.turn >= 60) { ctx.pop(.5, .2, `${s.turn}!`, { size: 1.6 }); if (s.turn >= 100) film(f.b); } soon(s.turn >= 100 ? 3.2 : 1.5); } else phase = 'aim';
+  }
+  const film = (b) => ctx.wait(.45).then(() => st.replay({ seconds: 1.1, speed: .4, camera: (c, k) => { c.position.set(b.x + 3 - k * 1.2, b.y + 1.1, Z + 5 - k * 2.6); c.lookAt(b.x, b.y, Z); } }));
 
-  function land(fl) {
-    const p = fl.p, s = S.get(p), r = scoreAt(fl.tx, fl.ty);
-    stuck.push({ x: fl.tx, y: fl.ty, p }); dartsThisTurn++; s.darts++;
-    A.sfx(r.v ? 'dart' : 'miss'); ctx.buzz(p, r.v ? 30 : [20, 30, 20]);
-    let label = r.label, good = r.v > 0;
-    if (mode === '301') {
-      const nl = s.left - r.v;
-      if (nl < 0) { label = 'Bust!'; good = false; s.left = s.turnStart; ctx.hud.score(p, s.left); A.sfx('lose'); cv.pop(fl.tx, fl.ty - 60, label, { size: 70, color: C.paper, shadow: C.red }); return endTurnSoon(); }
-      s.left = nl; ctx.hud.score(p, s.left);
-      if (nl === 0) { s.done = true; s.finishedAt = round * 10 + dartsThisTurn; cv.pop(fl.tx, fl.ty - 60, 'Checkout!', { size: 80 }); A.sfx('win'); ctx.say(`${p.name} checks out!`); return endTurnSoon(); }
-    } else if (mode === 'clock') {
-      const want = s.clock === 21 ? 25 : s.clock;
-      if (r.n === want) { s.clock++; good = true; label = want === 25 ? 'Bull! Done!' : `${want} done`; ctx.hud.score(p, Math.min(s.clock, 21)); if (s.clock > 21) { s.done = true; s.finishedAt = round * 10 + dartsThisTurn; A.sfx('win'); ctx.say(`${p.name} goes round the clock!`); return endTurnSoon(label, fl); } }
-      else { good = false; label = r.v ? `${r.n}` : 'Miss'; }
-    } else { s.total += r.v; ctx.hud.score(p, s.total); }
-    cv.pop(fl.tx, fl.ty - 60, label, { size: r.m === 3 || r.v === 50 ? 80 : 62, color: good ? C.gold : C.paper, shadow: good ? C.pink : C.ink });
-    if (r.m === 3 || r.v >= 50) { cv.particles.burst(fl.tx, fl.ty, { n: 30, colors: [C.gold, C.pink, C.paper], speed: 500 }); A.sfx('coin'); }
-    if (dartsThisTurn >= 3) endTurnSoon();
-  }
-  function endTurnSoon(label, fl) { if (label && fl) cv.pop(fl.tx, fl.ty - 60, label, { size: 80 }); phase = 'wait'; ctx.hud.prompt(null); setTimeout(nextTurn, 1700); }
+  /* ---------- moving targets ---------- */
+  const face = {}; const faceTex = (c) => face[c] || (face[c] = canvasTex(256, 256, (g) => { ['#f4f1ea', c, '#f4f1ea', c, '#ffd23f'].forEach((q, i) => { g.fillStyle = q; g.beginPath(); g.arc(128, 128, 127 - i * 25, 0, 7); g.fill(); }); for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .1})`; g.fillRect(rand(0, 256), rand(0, 256), 3, 1); } }));
+  function target(o = {}) { const gold = o.gold, bad = o.bad, r = o.r || rand(.5, .95) * (1.15 - D * .15), g = new THREE.Group(), e = mat(gold ? 0xd9a02a : 0x6b4526, .5, gold ? .8 : 0), c = mesh(new THREE.CylinderGeometry(r, r, .22, 40), [e, new THREE.MeshPhysicalMaterial({ map: bad ? null : faceTex(gold ? '#c98a10' : pick(['#c5202c', '#1d5fbf', '#12804c'])), color: bad ? 0x1a1d25 : 0xffffff, roughness: .5, clearcoat: gold ? 1 : .2 }), e], 0, 0, 0, g); c.rotation.x = Math.PI / 2; if (bad) { const t = textTexture('-50', { size: 90, color: '#ff6a5a' }), s = new THREE.Mesh(new THREE.PlaneGeometry(r * 1.2, r * 1.2 * t.userData.h / t.userData.w), new THREE.MeshBasicMaterial({ map: t, transparent: true })); s.position.z = .13; g.add(s); } const free = [0, 1, 2].filter((k) => !tg.some((t) => t.row === k && t.on && Math.abs(t.g.position.x - (k % 2 ? 7.6 : -7.6)) < 2.3)), row = o.row ?? (free.length ? pick(free) : 1), dir = row % 2 ? -1 : 1; g.position.set(o.x ?? -dir * 7.6, o.y ?? [2.1, 0, -2.1][row], Z + .1); scene.add(g); const t = { g, r, row: o.hp ? -1 : row, on: true, gold, bad, vx: o.vx ?? dir * [2, 1.7, 2.4][row] * (.8 + D * .2 + Math.floor(wave) * .05), bob: rand(0, 6), t: 0, hp: o.hp || 1, spin: rand(0, 1) < .25 && !bad && wave > 3 }; tg.push(t); return t; }
+  function hitMove(f, s) { const { p, b } = f, [x, y] = st.project(b), t = tg.filter((t) => t.on && Math.abs(Math.cos(t.g.rotation.y)) > .35 && Math.hypot(t.g.position.x - b.x, t.g.position.y - b.y) < t.r).sort((q, w) => q.g.position.distanceTo(b) - w.g.position.distanceTo(b))[0]; if (!t) { s.combo = 0; A.sfx('dart', { vol: .5 }); ctx.buzz(p, 'tap'); return; } const d = Math.hypot(t.g.position.x - b.x, t.g.position.y - b.y) / t.r, bull = d < .24; let v = bull ? 50 : d < .45 ? 30 : d < .75 ? 20 : 10; if (t.gold) v *= 2; if (t.bad) v = -50; t.g.attach(darts.pop().g); s.combo = t.bad ? 0 : s.combo + 1; if (s.combo >= 3 && !t.bad) v += 10; s.total = Math.max(0, s.total + v); s.hits += t.bad ? 0 : 1; ctx.hud.score(p, s.total); if (bull && !t.bad) ctx.perfect(p, `Bull +${v}`, x, y - .07); else ctx.pop(x, y - .07, (v > 0 ? '+' : '') + v, { color: v < 0 ? '#ff8a7d' : '#fff' }); A.sfx(t.bad ? 'lose' : 'thwack'); ctx.buzz(p, t.bad ? 'bad' : bull ? 'perfect' : 'hit'); t.hp--; t.hit = 1; if (t === big) ctx.hud.boss('Giant target', t.hp / t.max); if (t.hp <= 0) { t.on = false; t.fall = 0; st.particles.burst(b, { n: t === big ? 160 : 26, colors: [0xe8c98a, 0xffd23f, 0xffffff], speed: t === big ? 11 : 6, gravity: -9 }); if (t === big) { ctx.hud.boss(null); for (const q of ps) { const w = S.get(q); w.total += 50; ctx.hud.score(q, w.total); } A.sfx('cheer'); ctx.slow(.35, .7); ctx.pop(.5, .4, 'Down! +50 each', { size: 1.5 }); big = null; } } }
 
-  function end() {
-    if (phase === 'over') return; phase = 'over'; A.music.stop(.8); ctx.hud.prompt(null);
-    const ranking = ps.map((p) => { const s = S.get(p);
-      if (mode === '301') return { p, score: s.done ? 10000 - s.finishedAt : 301 - s.left, display: s.left, line: s.done ? `Checked out in round ${Math.floor(s.finishedAt / 10)}` : `${s.left} left` };
-      if (mode === 'clock') return { p, score: s.done ? 10000 - s.finishedAt : s.clock, display: Math.min(s.clock - 1, 21), line: s.done ? `Finished in round ${Math.floor(s.finishedAt / 10)}` : `Reached ${s.clock}` };
-      return { p, score: s.total, line: `${s.total} in ${maxRounds} rounds`, best: ctx.best(p, s.total) }; }).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
+  function board() {
+    const t = canvasTex(1024, 1024, (g) => { const c = 512, S2 = 400; g.fillStyle = '#0b0c0f'; g.fillRect(0, 0, 1024, 1024); for (let i = 0; i < 20; i++) { const a0 = (-99 + i * 18) * Math.PI / 180, a1 = a0 + Math.PI / 10, dk = i % 2 === 0, ar = (r0, r1, col) => { g.beginPath(); g.arc(c, c, r1 * S2, a0, a1); g.arc(c, c, r0 * S2, a1, a0, true); g.closePath(); g.fillStyle = col; g.fill(); }, B = '#17181a', W = '#e6d9b8', Rd = '#b3202a', Gr = '#12693f'; ar(RING.ob, RING.ti, dk ? B : W); ar(RING.ti, RING.to, dk ? Rd : Gr); ar(RING.to, RING.di, dk ? B : W); ar(RING.di, 1, dk ? Rd : Gr); const m = (a0 + a1) / 2; g.save(); g.translate(c + Math.cos(m) * S2 * 1.13, c + Math.sin(m) * S2 * 1.13); g.fillStyle = '#e8edf4'; g.font = '600 76px Teko'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ORDER[i], 0, 6); g.restore(); } g.fillStyle = '#12693f'; g.beginPath(); g.arc(c, c, RING.ob * S2, 0, 7); g.fill(); g.fillStyle = '#b3202a'; g.beginPath(); g.arc(c, c, RING.ib * S2, 0, 7); g.fill(); for (let i = 0; i < 16000; i++) { const a = rand(0, 7), r = Math.sqrt(Math.random()) * S2; g.fillStyle = `rgba(${Math.random() < .5 ? '0,0,0' : '255,240,210'},${Math.random() * .16})`; g.fillRect(c + Math.cos(a) * r, c + Math.sin(a) * r, 2, 2); } });
+    const E = 512 / 400 * R, face2 = mesh(new THREE.CylinderGeometry(E, E, .5, 72), [mat(0x101216, .7), new THREE.MeshStandardMaterial({ map: t, roughness: .88 }), mat(0x101216)], 0, 0, -.25, bd); face2.rotation.x = Math.PI / 2; face2.rotation.y = Math.PI / 2; const w = mat(0xd4dae2, .25, 1); for (const r of [RING.ib, RING.ob, RING.ti, RING.to, RING.di, 1]) mesh(new THREE.TorusGeometry(R * r, .012, 6, 90), w, 0, 0, .012, bd, false); for (let i = 0; i < 20; i++) { const a = (-9 + i * 18) * Math.PI / 180, L = R * (1 - RING.ob), m = mesh(new THREE.BoxGeometry(.018, L, .02), w, Math.sin(a) * (R * RING.ob + L / 2), Math.cos(a) * (R * RING.ob + L / 2), .012, bd, false); m.rotation.z = -a; } mesh(new THREE.TorusGeometry(E, .09, 12, 90), mat(0x1b1e24, .3, .9), 0, 0, 0, bd); const led = mesh(new THREE.TorusGeometry(E + .5, .06, 8, 90), new THREE.MeshBasicMaterial({ color: 0xffe6bd, toneMapped: false }), 0, 0, .3, bd, false); void led; mesh(new THREE.TorusGeometry(E + .5, .13, 10, 90), mat(0x15181f, .3, .9), 0, 0, .22, bd);
   }
-
-  function paintBoard(g) {
-    arena(g, '#17203a'); // a dark wall with a lit panel behind the dartboard
-    g.save(); g.translate(B.x, B.y);
-    const cw = B.R * 2.75, ch = B.R * 2.62; card(g, -cw / 2, -ch / 2, cw, ch, { fill: '#1c2335', r: 28, shadow: .7 });
-    g.restore();
-    keyCircle(g, B.x + 14, B.y + 18, B.R * 1.24, 'rgba(0,0,0,.4)', 0);
-    keyCircle(g, B.x, B.y, B.R * 1.24, C.ink, 0);
-    for (let i = 0; i < 20; i++) {
-      const a0 = (-90 - 9 + i * 18) * Math.PI / 180, a1 = a0 + 18 * Math.PI / 180, dark = i % 2 === 0;
-      const ring = (r0, r1, col) => { g.beginPath(); g.arc(B.x, B.y, r1 * B.R, a0, a1); g.arc(B.x, B.y, r0 * B.R, a1, a0, true); g.closePath(); g.fillStyle = col; g.fill(); };
-      ring(RING.ob, RING.ti, dark ? C.ink : C.paper); ring(RING.ti, RING.to, dark ? C.red : C.green); ring(RING.to, RING.di, dark ? C.ink : C.paper); ring(RING.di, RING.do, dark ? C.red : C.green);
-      const am = (a0 + a1) / 2; g.save(); g.font = `600 ${B.R * .15}px Teko`; g.fillStyle = C.paper; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(ORDER[i]), B.x + Math.cos(am) * B.R * 1.12, B.y + Math.sin(am) * B.R * 1.12); g.restore();
-    }
-    keyCircle(g, B.x, B.y, RING.ob * B.R, C.green, 0); keyCircle(g, B.x, B.y, RING.ib * B.R, C.red, 0);
-    g.strokeStyle = '#b9b0a0'; g.lineWidth = 2; for (const r of [RING.ib, RING.ob, RING.ti, RING.to, RING.di, RING.do]) { g.beginPath(); g.arc(B.x, B.y, r * B.R, 0, Math.PI * 2); g.stroke(); }
-    for (let i = 0; i < 20; i++) { const a = (-90 - 9 + i * 18) * Math.PI / 180; g.beginPath(); g.moveTo(B.x + Math.cos(a) * RING.ob * B.R, B.y + Math.sin(a) * RING.ob * B.R); g.lineTo(B.x + Math.cos(a) * B.R, B.y + Math.sin(a) * B.R); g.stroke(); }
-  }
-  function drawDart(g, x, y, col, k = 1) {
-    g.save(); g.translate(x, y); g.scale(k, k);
-    g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(14, 20, 6, 30, -.6, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = C.ink; g.lineWidth = 6; g.beginPath(); g.moveTo(0, 0); g.lineTo(24, 46); g.stroke();
-    g.fillStyle = col; g.strokeStyle = C.ink; g.lineWidth = 3; g.beginPath(); g.moveTo(22, 42); g.lineTo(46, 54); g.lineTo(34, 70); g.closePath(); g.fill(); g.stroke(); g.beginPath(); g.moveTo(22, 42); g.lineTo(18, 72); g.lineTo(34, 66); g.closePath(); g.fill(); g.stroke();
-    g.restore();
-  }
+  function buildRoom() { const g = still(new THREE.Group()); scene.add(g); if (mv) { backdrop(st, (c, w, h) => { const q = c.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#1a1220'); q.addColorStop(1, '#2e1a14'); c.fillStyle = q; c.fillRect(0, 0, w, h); for (let i = 0; i < 16; i++) { c.fillStyle = i % 2 ? '#6e1c22' : '#c9b48a'; c.fillRect(i * 80, 0, 80, 130); } }, { z: -16, blur: 12, lights: Array.from({ length: 40 }, (_, i) => [i * 33, 150 + Math.sin(i * .5) * 30, rand(9, 18), pick(['#ffc46a', '#ff8a4a', '#ffe6b0']), rand(.3, .7)]) }); const m = new THREE.MeshStandardMaterial({ map: plankTex(['#7a4a28', '#6a3f22', '#85522e'], [4, 1]), roughness: .6 }); for (const y of [2.1, 0, -2.1]) { mesh(new THREE.BoxGeometry(18, .16, .3), mat(0x2a2f3a, .3, .9), 0, y, Z - .2, g); } mesh(new THREE.BoxGeometry(20, 1.6, .6), m, 0, -4.4, Z + 1.4, g); return; }
+    const wall = mesh(new THREE.PlaneGeometry(30, 16), new THREE.MeshStandardMaterial({ map: plankTex(['#33241a', '#2b1d14', '#3a291d'], [3, 1]), roughness: .7 }), 0, 0, Z - .55, g); wall.castShadow = false; const p = new THREE.SpotLight(0xffe0b0, 260, 22, .62, .6, 1.5); p.position.set(0, 7, 6); p.target.position.set(0, -.4, Z); scene.add(p, p.target); for (const s of [-1, 1]) { const f = mesh(new THREE.BoxGeometry(2.7, 3.7, .12), mat(0x14171f, .35, .6), s * 7, .3, Z - .45, g); void f; const c = mesh(new THREE.PlaneGeometry(2.45, 3.45), new THREE.MeshStandardMaterial({ map: canvasTex(256, 360, (q) => { q.fillStyle = '#1b2a24'; q.fillRect(0, 0, 256, 360); q.fillStyle = 'rgba(240,240,230,.9)'; q.font = '600 44px Teko'; q.textAlign = 'center'; (s < 0 ? ['TONIGHT', 'Darts', 'from 7'] : ['Treble 20', '= 60', 'Bull = 50']).forEach((t, i) => q.fillText(t, 128, 100 + i * 80)); q.fillStyle = 'rgba(255,255,255,.05)'; for (let i = 0; i < 40; i++) q.fillRect(rand(0, 256), rand(0, 360), 60, 2); }), roughness: .9 }), s * 7, .3, Z - .37, g); c.castShadow = false; const l = new THREE.PointLight(0xffb868, 24, 9, 1.8); l.position.set(s * 7, 3.6, Z + 1.2); scene.add(l); mesh(new THREE.CylinderGeometry(.12, .42, .5, 20, 1, true), new THREE.MeshStandardMaterial({ color: 0xffd79a, emissive: 0xffb050, emissiveIntensity: 1.4, side: THREE.DoubleSide }), s * 7, 3.4, Z + .1, g, false); } }
 
   return {
     update(dt) {
-      const g = cv.begin(dt); g.drawImage(board, 0, 0); sway += dt;
-      for (const d of stuck) drawDart(g, d.x, d.y, d.p.color.hex);
-      if (inFlight) {
-        const f = inFlight; f.t += dt / .32; const t = Math.min(1, f.t), e = 1 - Math.pow(1 - t, 2);
-        const x = f.x0 + (f.tx - f.x0) * e, y = f.y0 + (f.ty - f.y0) * e - Math.sin(t * Math.PI) * 120;
-        drawDart(g, x, y, f.p.color.hex, 2.6 - t * 1.6);
-        if (t >= 1) { inFlight = null; land(f); }
-      }
-      if (phase === 'aim' && cur && cur.connected) {
-        const [ux, uy] = cur.m.screen();
-        const ax = B.x + (ux - .5) * B.R * 2.6 + Math.sin(sway * 1.7) * swayAmp(), ay = B.y + (uy - .5) * B.R * 2.2 + Math.cos(sway * 2.3) * swayAmp();
-        g.globalAlpha = aimHeld ? 1 : .55; drawMark(g, cur.color, ax, ay, aimHeld ? 16 : 22, { ring: true }); g.globalAlpha = 1;
-        uiText(g, `Dart ${dartsThisTurn + 1} of 3`, 1700, 1010, { size: 34, color: C.paper });
-        // live suggestion for clock mode
-        if (mode === 'clock') { const s = S.get(cur); letter(g, s.clock === 21 ? 'Bull' : String(s.clock), 1700, 120, { size: 120 }); }
-        if (mode === '301') { letter(g, String(S.get(cur).left), 1700, 120, { size: 120 }); }
-      }
-      cv.end(dt);
+      if (st.replaying) { st.render(dt); return; } sway += dt; if (!mv && phase === 'aim' && (idle += dt) > 25) { idle = 0; ctx.tell(cur, 'Out of time', 'bad', 1000); n = 3; soon(.6); } for (const s of S.values()) s.cd = Math.max(0, s.cd - dt);
+      for (let i = fly.length - 1; i >= 0; i--) { const f = fly[i]; f.t += dt / f.len; const t = Math.min(1, f.t), q = f.d.position; q.lerpVectors(f.a, f.b, t); q.y += Math.sin(t * Math.PI) * (mv ? .3 : .55); f.d.rotation.set(-.12 + t * .2, 0, t * 9); f.st.push(q.clone().add(V(0, 0, .8)), .06, .8); if (t >= 1) { fly.splice(i, 1); land(f); } }
+      for (const d of darts) if (d.wob > .002) { d.wob *= Math.pow(.004, dt); d.t += dt; d.g.rotation.x += Math.sin(d.t * 70) * d.wob * .12; }
+      if (mv && darts.length > 24) scene.remove(darts.shift().g);
+      if (phase === 'move') { time -= dt; ctx.hud.timer(time); ctx.heat(1 - time / 45); wave += dt * .2; const on = tg.filter((t) => t.on && t !== big).length; if (!big && time < 12 && !S.big) { S.big = 1; big = target({ r: 1.75, x: 0, y: 0, vx: 2.4, hp: 8 + ps.length * 6 }); big.max = big.hp; ctx.pop(.5, .25, 'Giant target!', { size: 1.4 }); A.sfx('boss'); ctx.buzz(null, 'rumble'); } if (on < 3 + Math.ceil(ps.length * .8) && Math.random() < dt * 3.4) target({ gold: Math.random() < .12, bad: wave > 2 && Math.random() < .13 }); if (time <= 0) { phase = 'over'; ctx.hud.boss(null); ctx.pop(.5, .4, 'Time!', { size: 1.6 }); end(); } }
+      for (let i = tg.length - 1; i >= 0; i--) { const t = tg[i], p = t.g.position; t.t += dt; t.hit = Math.max(0, (t.hit || 0) - dt * 4); if (t.on) { p.x += t.vx * dt; if (t === big) { if (Math.abs(p.x) > 4.4) t.vx = -Math.sign(p.x) * Math.abs(t.vx); p.y = Math.sin(t.t * 1.3) * 1.5; } else p.y += Math.sin(t.t * 2 + t.bob) * dt * .25; if (t.spin) t.g.rotation.y = Math.sin(t.t * 1.8) * 1.4; t.g.rotation.x = -t.hit * .3; t.g.scale.setScalar(Math.min(1, t.t * 4)); } else { t.fall += dt; p.y -= t.fall * 14 * dt; t.g.rotation.x -= dt * 6; } if (Math.abs(p.x) > 8.2 || p.y < -7) { scene.remove(t.g); tg.splice(i, 1); } }
+      for (const p of ps) { if (!p.connected || phase !== (mv ? 'move' : 'aim') || (!mv && p !== cur)) { ctx.hud.noCursor(p); continue; } const i = ps.indexOf(p), a = shake(p), [u, v] = p.m.screen(false), [x, y] = world(clamp(u, -.02, 1.02), clamp(v, -.02, 1.02)), [sx, sy] = st.project(V(x + Math.sin(sway * 1.7 + i) * a, y + Math.cos(sway * 2.3 + i) * a, Z + .1)); ctx.cursor(p, sx, sy, { size: ctx.btn(p, 'aim') ? .7 : 1.05, ring: true, hot: ctx.btn(p, 'aim') }); }
+      const w = !mv && phase === 'aim' && cur ? need(S.get(cur)) : null; ring.material.opacity += ((w ? .38 + Math.sin(ctx.time * 4) * .14 : 0) - ring.material.opacity) * Math.min(1, dt * 8); if (w) { ring.position.set(w[0], w[1] + BY, Z + .3); ring.scale.setScalar(1.2); }
+      const f = fly[0], z = zoom && (f || phase !== 'aim') ? 1 : 0; if (phase === 'aim') zoom = 0; const c = z && f ? V(f.b.x * .5, f.b.y * .5 + .2, 7.4) : z ? camera.position : eye; camera.position.lerp(c, Math.min(1, dt * 4)); camera.lookAt(look); st.render(dt);
     },
-    onButton(p, id, down) { if (p !== cur || id !== 'aim') return; aimHeld = down; },
-    onEvent(p, ev) {
-      if (p !== cur || phase !== 'aim') return;
-      if (ev.e === 'flick' && (ev.dir === 'fwd' || ev.dir === 'up') && (aimHeld || ctx.btn(p, 'aim'))) throwDart(ev.g || 2);
-      else if (ev.e === 'swing' && aimHeld) throwDart(Math.min(3, (ev.spd || 400) / 300));
-    },
+    onEvent(p, ev) { if (ev.e === 'flick' && ev.dir === 'fwd') throwDart(p, ev); else if (ev.e === 'swing' && (ev.touch || ctx.btn(p, 'aim'))) throwDart(p, ev); },
+    onChoice(p, i) { S.get(p).call = i; },
     destroy() {},
   };
 }

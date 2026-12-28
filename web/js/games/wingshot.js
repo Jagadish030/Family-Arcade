@@ -1,338 +1,130 @@
-/* Wing Shot: dusk over a marsh. Birds burst out of the reeds and everyone shoots at once, each with their own
-   crosshair. Birds: mallard 100, teal 150 (small, fast), goose 250 (two hits), golden pheasant 500 (zigzags),
-   owl -300 (protected: never shoot it). Power-up balloons float up: Rapid Fire (hold FIRE), Spread Shot (huge
-   hit area), Slow-mo (everyone), Double Points, Flock Bomb (clears the sky around your shot).
-   Open Season: 75 s with geese formations.  Two Shells: five waves, 2 shells then reload.  Flock Frenzy: 45 s,
-   giant flocks, multiplier climbs to x8 while you keep hitting and resets when you miss. */
-import { C, W, H, crosshair, uiText, letter, roundRect } from '../tv/fx2d.js';
+/* Wing Shot: birds burst out of the reeds over a lake and everyone shoots at once with their own sight.
+   Mallard 100, teal 150 (small, fast), goose 250 (two hits), golden pheasant 500 (zigzags), owl -300 (never shoot it).
+   Balloons: Rapid (hold FIRE), Spread, Slow-mo, 2X, Flock bomb. A great eagle comes at the end of every round.
+   Open Season 75 s · Two Shells: five waves, two shells, flick up to reload · Flock Frenzy: 45 s, multiplier to x8. */
+import { THREE, glowSprite, textTexture } from '../tv/stage3d.js';
+import { V, mat, mesh, still, canvasTex, water, weather, terrain, fbm, noise, glowOf, finish, forest, PINE } from '../tv/kit.js';
 import { rand, pick, clamp } from '../core/util.js';
 
 const KINDS = {
-  mallard: { r: 34, sp: 250, pts: 100, hp: 1, body: '#7d6a52', wing: '#5d4d3b', head: '#1f6b47', beak: '#e1a12f' },
-  teal: { r: 26, sp: 370, pts: 150, hp: 1, body: '#8d7b63', wing: '#6a5a46', head: '#8f3f26', beak: '#3a3a3a' },
-  goose: { r: 46, sp: 200, pts: 250, hp: 2, body: '#77736c', wing: '#55524c', head: '#1b1b1b', beak: '#262626', cheek: true },
-  golden: { r: 34, sp: 430, pts: 500, hp: 1, body: '#d9a528', wing: '#b4781a', head: '#c2381f', beak: '#f2d27a', glow: true },
-  owl: { r: 40, sp: 170, pts: -300, hp: 1, body: '#9c7b58', wing: '#7a5c40', head: '#9c7b58', beak: '#d9b25a', owl: true },
+  mallard: { r: .85, sp: 6.2, pts: 100, hp: 1, body: 0x8a7a66, wing: 0x5b4c3c, head: 0x0f5a3c, beak: 0xd9a02a, chest: 0x5a3222, neck: .34 },
+  teal: { r: .66, sp: 9.2, pts: 150, hp: 1, body: 0x9a8b76, wing: 0x54483a, head: 0x7c2f18, beak: 0x2c2c2c, chest: 0xb9a58a, neck: .26 },
+  goose: { r: 1.15, sp: 5, pts: 250, hp: 2, body: 0x8b8478, wing: 0x55504a, head: 0x141414, beak: 0x1c1c1c, chest: 0xcfc6b8, neck: .95 },
+  golden: { r: .85, sp: 10.5, pts: 500, hp: 1, body: 0xc98a1c, wing: 0x8f5a14, head: 0xb2311b, beak: 0xe8cf86, chest: 0xb0461a, neck: .4, tail: 2.6 },
+  owl: { r: 1, sp: 4.4, pts: -300, hp: 1, body: 0xd8cdb8, wing: 0xa88c66, head: 0xe6dcc8, beak: 0x3a3226, chest: 0xf0e8d8, neck: .05, owl: true },
+  eagle: { r: 2.9, sp: 9, pts: 60, hp: 1, body: 0x3a2818, wing: 0x2e2014, head: 0xf0ece2, beak: 0xe8b02c, chest: 0x443020, neck: .3, tail: 1.2 },
 };
-const POWERS = {
-  rapid: { label: 'RAPID', col: '#f6c453', t: 6 }, spread: { label: 'SPREAD', col: '#4cc9ff', t: 8 },
-  slow: { label: 'SLOW-MO', col: '#3ddc97', t: 5 }, dbl: { label: '2X', col: '#ff4d8d', t: 8 }, bomb: { label: 'BOMB', col: '#ff5a4e', t: 0 },
-};
+const POWERS = { rapid: ['RAPID', 0xf6c453, 6], spread: ['SPREAD', 0x4cc9ff, 8], slow: ['SLOW', 0x3ddc97, 5], dbl: ['2X', 0xff4d8d, 8], bomb: ['BOMB', 0xff5a4e, 0] };
+const Z = -30, CY = 8, HH = 12.6, HW = HH * 16 / 9;
 
 export default async function create(ctx) {
-  const cv = ctx.canvas2d(), ps = ctx.players, D = ctx.D, mode = ctx.mode, A = ctx.audio;
-  const shells = mode === 'shells', frenzy = mode === 'frenzy', MAG = 2;
-  const S = new Map(ps.map((p) => [p, { score: 0, hits: 0, shots: 0, combo: 0, best: 0, ammo: MAG, reload: 0, cd: 0, flash: 0, rapid: 0, spread: 0, dbl: 0, recoil: 0, multi: 0 }]));
-  const easy = ctx.diff === 'easy', hard = ctx.diff === 'hard';
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, mode = ctx.mode, place = ctx.place, shells = mode === 'shells', frenzy = mode === 'frenzy', MAG = 2;
+  const st = ctx.stage3d({ fov: 45.6, bg: [0x4a3b52, 0x8fbfe0, 0xc4d6e4][place], fogNear: [60, 120, 40][place], fogFar: [420, 700, 300][place], far: 900, hdr: place === 0 ? 'night' : 'day' }), { scene, camera } = st; camera.position.set(0, 5, 0); camera.lookAt(0, CY, Z); const tick = buildPlace(st, place); st.recOn = true;
+
+  /* ---------- birds ---------- */
+  const feather = canvasTex(256, 256, (g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256); for (let i = 0; i < 26; i++) { const x = i * 10; const q = g.createLinearGradient(x, 0, x + 10, 0); q.addColorStop(0, 'rgba(0,0,0,.5)'); q.addColorStop(.3, 'rgba(0,0,0,.04)'); q.addColorStop(1, 'rgba(0,0,0,.12)'); g.fillStyle = q; g.fillRect(x, 0, 10, 256); } g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, 226, 256, 30); });
+  const wingGeo = (pts) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); const g = new THREE.ShapeGeometry(s), uv = g.attributes.uv, p = g.attributes.position; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * .9, .9 + p.getY(i) * .7); g.rotateX(Math.PI / 2); g.computeVertexNormals(); return g; };
+  const inner = wingGeo([[0, .1], [.5, .2], [1, .16], [1, -.72], [.8, -.66], [.6, -.72], [.4, -.64], [.2, -.62], [0, -.5]]), outer = wingGeo([[0, .16], [.45, .1], [.9, -.08], [1.32, -.42], [1.12, -.42], [1.14, -.62], [.88, -.58], [.86, -.78], [.6, -.7], [.5, -.86], [.28, -.72], [0, -.72]]), tailG = wingGeo([[-.12, 0], [.12, 0], [.34, -.8], [.17, -.9], [0, -.96], [-.17, -.9], [-.34, -.8]]), body = new THREE.LatheGeometry([[0, -.95], [.13, -.86], [.27, -.55], [.36, -.1], [.34, .3], [.2, .62], [.1, .78], [0, .82]].map(([x, y]) => new THREE.Vector2(x, y)), 18); body.rotateZ(-Math.PI / 2); const ball = new THREE.SphereGeometry(1, 16, 12), cone = new THREE.ConeGeometry(1, 1, 8);
+  const plume0 = canvasTex(256, 256, (g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256); for (let y = 0; y < 22; y++) for (let x = 0; x < 16; x++) { g.strokeStyle = `rgba(40,28,16,${rand(.12, .42)})`; g.lineWidth = 1.6; g.beginPath(); g.arc(x * 16 + (y % 2) * 8, y * 12, 9, .2, 2.9); g.stroke(); } }); const M = {}; for (const [k, K] of Object.entries(KINDS)) M[k] = { body: new THREE.MeshStandardMaterial({ color: K.body, map: plume0, roughness: .8 }), wing: new THREE.MeshStandardMaterial({ color: K.wing, map: feather, roughness: .75, side: THREE.DoubleSide }), head: new THREE.MeshPhysicalMaterial({ color: K.head, roughness: .4, sheen: 1, sheenColor: new THREE.Color(K.head) }), beak: mat(K.beak, .4), chest: mat(K.chest, .8), eye: mat(0x080808, .1) };
+  function bird(kind) {
+    const K = KINDS[kind], m = M[kind], g = new THREE.Group(), b = new THREE.Group(); g.add(b); mesh(body, m.body, 0, 0, 0, b, false); mesh(ball, m.chest, .38, -.04, 0, b, false).scale.set(.36, .3, .3); const L = K.neck, neck = mesh(new THREE.CylinderGeometry(.1, .17, L + .3, 10), kind === 'mallard' || kind === 'goose' ? m.head : m.chest, .72 + L * .4, .08 + L * .16, 0, b, false); neck.rotation.z = -Math.PI / 2 + .35; const hx = .86 + L * .86, hy = .16 + L * .32; mesh(ball, m.head, hx, hy, 0, b, false).scale.set(K.owl ? .3 : .21, K.owl ? .29 : .17, K.owl ? .32 : .16); const bk = mesh(cone, m.beak, hx + (K.owl ? .28 : .3), hy - .03, 0, b, false); bk.scale.set(.06, K.owl ? .12 : .28, .08); bk.rotation.z = -Math.PI / 2 - (K.owl ? .8 : .12); for (const s of [1, -1]) mesh(ball, m.eye, hx + (K.owl ? .22 : .08), hy + .05, s * (K.owl ? .12 : .14), b, false).scale.setScalar(K.owl ? .05 : .03);
+    const t = mesh(tailG, m.wing, -.78, .02, 0, b, false); t.rotation.y = Math.PI / 2; t.scale.set(1, 1, K.tail || .8); const w = []; for (const s of [1, -1]) { const a = new THREE.Group(); a.position.set(.18, .14, s * .16); a.scale.z = s; const i = mesh(inner, m.wing, 0, 0, 0, a, false); i.rotation.y = -Math.PI / 2; i.scale.set(1, 1, 1); const o = new THREE.Group(); o.position.z = 1; const om = mesh(outer, m.wing, 0, 0, 0, o, false); om.rotation.y = -Math.PI / 2; a.add(o); b.add(a); w.push([a, o, s]); } g.scale.setScalar(K.r * 1.15); g.userData = { b, w, solid: false }; return g;
+  }
+  const flap = (g, ph, amp = 1) => { for (const [a, o, s] of g.userData.w) { const v = Math.sin(ph); a.rotation.x = -s * v * .75 * amp - s * .1; o.rotation.x = -(v > 0 ? -.1 : .5) * amp * 1 - Math.sin(ph - .9) * .45 * amp; } };
+
+  /* ---------- guns along the bottom ---------- */
+  const steel = mat(0x2b2f36, .25, .95), walnut = mat(0x5a3218, .45); const guns = new Map(ps.map((p, i) => { const g = new THREE.Group(), x = (i - (ps.length - 1) / 2) * Math.min(1.15, 4.6 / ps.length); for (const s of [-.036, .036]) mesh(new THREE.CylinderGeometry(.034, .036, 1.7, 14), steel, s, 0, -.85, g, false).rotation.x = Math.PI / 2; mesh(new THREE.BoxGeometry(.15, .12, .5), walnut, 0, -.05, -.32, g, false); mesh(new THREE.BoxGeometry(.018, .02, 1.6), steel, 0, .04, -.85, g, false); mesh(new THREE.TorusGeometry(.078, .014, 8, 20), finish(p), 0, 0, -1.25, g, false); const f = glowSprite(0xffd9a0, 1.1, 0); f.position.set(0, .04, -1.95); g.add(f); g.position.set(x, 3.42, -2.1); g.userData = { f, k: 0, x }; scene.add(g); return [p, g]; }));
+
+  const S = new Map(ps.map((p) => [p, { score: 0, hits: 0, shots: 0, combo: 0, best: 0, ammo: MAG, reload: 0, cd: 0, rapid: 0, spread: 0, dbl: 0, x: .5, y: .5, bossHits: 0 }]));
   ctx.hud.players(ps, { digits: 5 });
-  const fireBtn = { id: 'fire', label: 'FIRE', sub: shells ? 'flick up to reload' : 'hold for rapid fire', round: true };
-  ctx.layout(null, {
-    kind: 'buttons', hint: 'Point the phone at the TV to aim. Tap FIRE.',
-    buttons: shells ? [fireBtn, { id: 'reload', label: 'Reload', small: true }] : [fireBtn],
-    meter: shells ? { label: 'Shells 2 / 2', value: 1 } : null,
-    touch: { mode: 'pad', tapBtn: 'fire', hint: 'Drag on the pad to aim · tap the pad or FIRE to shoot' },
-  });
+  ctx.layout(null, { kind: 'buttons', want: shells ? ['up'] : [], hint: shells ? 'Aim, tap FIRE. Two shells, then flick up to reload.' : 'Point at a bird and tap FIRE', buttons: [{ id: 'fire', label: 'FIRE', sub: shells ? 'then flick up to reload' : 'hold it for rapid fire', round: true }, ...(shells ? [{ id: 'reload', label: 'Reload', small: true }] : [])], meter: shells ? { label: 'Shells 2 / 2', value: 1 } : null, touch: { mode: 'pad', tapBtn: 'fire', hint: 'Drag on the pad to aim · tap the pad or FIRE to shoot' } });
+  const birds = [], balls = [], feathers = [], total = shells ? 0 : frenzy ? 45 : 75; let time = total, live = false, over = false, slow = 0, spawnT = .4, balloonT = 7, geeseT = 22, boss = null, bossDone = false; const W = { n: 0, left: 0, t: 0, total: 5, gap: 0 };
+  const fGeo = new THREE.PlaneGeometry(.1, .34), fMat = new Map();
 
-  /* ---------------- scene (static layers painted once) ---------------- */
-  const bg = document.createElement('canvas'); bg.width = W; bg.height = H; paintSky(bg.getContext('2d'));
-  const REEDS = Array.from({ length: 70 }, (_, i) => ({ x: i * (W / 66) + rand(-14, 14), h: rand(90, 210), w: rand(3, 6), ph: rand(0, 6), cat: Math.random() < .35, dark: Math.random() < .5 }));
-  const CLOUDS = Array.from({ length: 6 }, () => ({ x: rand(0, W), y: rand(70, 330), s: rand(.6, 1.4), v: rand(6, 16) }));
+  function spawn(kind, o = {}) {
+    const K = KINDS[kind], dir = o.dir || (Math.random() < .5 ? 1 : -1), k = (shells ? 1 + W.n * .1 : 1) * (.72 + D * .28), side = o.y != null, g = bird(kind), z = Z + rand(-4, 5), hk = HH * -z / 30; g.position.set(side ? -dir * (HW * -z / 30 + 2 + (o.back || 0)) : rand(-.68, .68) * HW, side ? o.y : .4, z); scene.add(g); if (!side) { const n = 9; for (let i = 0; i < n; i++) st.particles.burst(g.position, { n: 2, colors: [0xdfefff], speed: 3, life: .5, gravity: -8 }); A.sfx('wing', { vol: .5 }); if (Math.random() < .4) A.sfx('quack', { vol: .5 }); }
+    birds.push({ kind, K, g, hp: K.hp, on: true, dead: 0, t: 0, ph: rand(0, 6), dir, vx: K.sp * dir * rand(.8, 1.1) * k, vy: side ? 0 : rand(8.5, 11.5) * k, alt: side ? o.y : CY + rand(-.5, .72) * hk, wv: rand(0, 6), life: side ? 99 : rand(6, 9) / k, zig: rand(1, 1.8), yaw: dir > 0 ? 0 : Math.PI }); return birds[birds.length - 1];
+  }
+  const kindNow = () => { const r = Math.random(), late = shells ? W.n / 5 : 1 - time / total; if (r < .04 + late * .04) return 'golden'; if (r < .14 + late * .03) return 'owl'; if (r < .27) return 'goose'; if (r < .42 + late * .15) return 'teal'; return 'mallard'; };
+  function balloon() { const kind = pick(Object.keys(POWERS)), [t, c] = POWERS[kind], g = new THREE.Group(), b = mesh(new THREE.SphereGeometry(.95, 24, 18), new THREE.MeshPhysicalMaterial({ color: c, roughness: .12, clearcoat: 1, transmission: 0, emissive: c, emissiveIntensity: .18 }), 0, 0, 0, g, false); b.scale.y = 1.18; mesh(cone, mat(c, .3), 0, -1.16, 0, g, false).scale.set(.12, .16, .12); mesh(new THREE.CylinderGeometry(.012, .012, 2.2, 5), mat(0xffffff, .6), 0, -2.3, 0, g, false); const tx = textTexture(t, { size: 90, color: '#ffffff' }), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthTest: false, fog: false })); s.scale.set(.62 * tx.userData.w / tx.userData.h, .62, 1); s.renderOrder = 5; g.add(s); g.position.set(rand(-.7, .7) * HW, -1, Z + 4); scene.add(g); balls.push({ kind, g, on: true, vy: rand(2.2, 3), wb: rand(0, 6) }); }
+  function geese() { const dir = Math.random() < .5 ? 1 : -1, y = CY + rand(2, 6); ctx.tell(null, 'Geese overhead!', 'now', 1400); A.sfx('quack', { pitch: .6 }); for (let i = 0; i < 7; i++) { const row = Math.ceil(i / 2), b = spawn('goose', { y: y + row * .9 * (i % 2 ? 1 : -1), dir, back: row * 2.4 }); b.vx = 5.4 * dir; } }
+  function startBoss() { const g = bird('eagle'); g.position.set(-HW - 6, CY + 6, Z); scene.add(g); const hp = Math.round((12 + ps.length * 9) * (.7 + D * .3)); boss = { g, hp, max: hp, t: 0, life: 14, hit: 0, mark: glowSprite(0xffd23f, 2.6, .9), px: -HW, py: CY + 6 }; scene.add(boss.mark); ctx.hud.banner('The great eagle', { sub: 'Shoot the glowing mark: double damage', ms: 1700, tone: 'bad' }); A.sfx('boss'); ctx.buzz(null, 'rumble'); }
 
-  const birds = [], balloons = [], feathers = [];
-  let time = shells ? 0 : frenzy ? 45 : 75, started = false, over = false, slow = 0, spawnT = 1, balloonT = 6, geeseT = 22;
-  const WV = { n: 0, left: 0, spawnT: 0, total: 5, gap: 0 };
+  (async () => { ctx.hud.banner(shells ? 'Two Shells' : frenzy ? 'Flock Frenzy' : 'Open Season', { sub: shells ? 'Two shells, then flick up to reload' : frenzy ? 'Keep hitting to build the multiplier' : 'Gold birds are worth 500. Never shoot the owl.', ms: 2200 }); await ctx.wait(2.4); await ctx.hud.countdown(3); live = true; A.music.play(frenzy ? 'action' : 'tension'); if (shells) nextWave(); })();
+  function nextWave() { W.n++; if (W.n > W.total) { startBoss(); for (const [p, s] of S) { s.ammo = MAG; meter(p); } return; } W.left = 4 + W.n + Math.ceil(ps.length * 1.2); W.t = 1.2; W.gap = 0; for (const [p, s] of S) { s.ammo = MAG; s.reload = 0; meter(p); } ctx.hud.banner(`Wave ${W.n} of ${W.total}`, { sub: `${W.left} birds`, ms: 1200 }); ctx.heat(W.n / 5); if (W.n > 1) balloon(); }
+  function meter(p) { if (!shells) return; const s = S.get(p); ctx.set(p, { meter: { value: s.ammo / MAG, label: s.reload > 0 ? 'Loading' : s.ammo ? `Shells ${s.ammo} / ${MAG}` : 'Flick up to reload' } }); }
 
-  function spawnBird(kind, o = {}) {
-    const K = KINDS[kind], fromSide = o.side != null;
-    const dir = o.dir || (Math.random() < .5 ? 1 : -1);
-    const speedK = (shells ? 1 + WV.n * .12 : 1) * (easy ? .8 : hard ? 1.2 : 1);
-    const b = {
-      kind, K, hp: K.hp, r: K.r * (easy ? 1.12 : 1), alive: true, dead: 0, rot: 0, flap: rand(0, 6), face: dir,
-      x: fromSide ? (dir > 0 ? -80 : W + 80) : rand(220, W - 220), y: fromSide ? o.side : H - 110,
-      vx: K.sp * dir * rand(.75, 1.05) * speedK, vy: fromSide ? 0 : -rand(380, 520) * speedK,
-      alt: o.alt || rand(150, 620), weave: rand(0, 6), life: rand(6, 9) / speedK, t: 0, flee: false, zig: kind === 'golden' ? rand(1.4, 2.2) : 0, hitT: 0,
-    };
-    if (fromSide) b.vx = K.sp * dir * speedK;
-    birds.push(b); A.sfx('whoosh', { pitch: rand(1.3, 1.7), vol: .25 });
-    return b;
+  /* ---------- shooting ---------- */
+  const scr = (o) => { const [x, y] = st.project(o); return [x, y]; }, near = (x, y, q) => Math.hypot((q[0] - x) * 16 / 9, q[1] - y), rad = (r, z) => r / (2 * HH * -z / 30);
+  const targets = () => { const o = []; for (const b of birds) if (b.on && b.kind !== 'owl') { const [x, y] = scr(b.g.position); o.push({ x, y, r: rad(b.K.r, b.g.position.z) + .05 }); } for (const b of balls) if (b.on) { const [x, y] = scr(b.g.position); o.push({ x, y, r: .08 }); } if (boss) { const [x, y] = scr(boss.mark.position); o.push({ x, y, r: .09 }); } return o; };
+  const mult = (s) => (frenzy ? Math.min(8, 1 + Math.floor(s.combo / 2)) : Math.min(5, 1 + Math.floor(s.combo / 3)));
+  function shoot(p, m, auto) {
+    if (!live || over) return; const s = S.get(p); if (s.cd > 0) return; if (shells) { if (s.reload > 0) return; if (s.ammo <= 0) { if (!auto) { A.sfx('miss', { pitch: 1.8, vol: .5 }); ctx.buzz(p, 'bad'); ctx.tell(p, 'Empty! Flick up to reload', 'bad', 900); } return; } s.ammo--; meter(p); if (!s.ammo) ctx.tell(p, 'Flick up to reload', 'now', 1200); }
+    s.cd = s.rapid > 0 ? .085 : .2; s.shots++; const gun = guns.get(p); gun.userData.k = 1; A.sfx('shot', { pitch: .85 + p.slot * .04 + (s.rapid > 0 ? .2 : 0), vol: s.rapid > 0 ? .4 : .7 }); ctx.buzz(p, 'tap');
+    const pts = [m ? p.m.evScreen(m) : [s.x, s.y], [s.x, s.y]], d = (q) => Math.min(near(pts[0][0], pts[0][1], q), near(pts[1][0], pts[1][1], q)), reach = (s.spread > 0 ? .1 : .022) * ctx.ease(p), [x, y] = pts[1];
+    for (const b of balls) if (b.on && d(scr(b.g.position)) < .055 + reach) return pop(p, b);
+    if (boss) { const mk = d(scr(boss.mark.position)) < .05 + reach, on = mk || d(scr(boss.g.position)) < rad(3, Z) + reach; if (on) { const v = mk ? 2 : 1; boss.hp -= v; boss.hit = 1; s.bossHits += v; s.hits++; add(p, s, 60 * v); A.sfx('thwack', { pitch: mk ? 1.4 : 1 }); if (mk) { ctx.pop(x, y - .06, 'Mark! +120', { size: .9 }); boss.move = 0; } st.particles.burst(boss.g.position.clone().add(V(rand(-1, 1), rand(-1, 1), 2)), { n: 8, colors: [0x3a2818, 0xf0ece2], speed: 5 }); if (boss.hp <= 0) killBoss(p); return; } }
+    const near1 = birds.filter((b) => b.on).map((b) => [d(scr(b.g.position)) - rad(b.K.r, b.g.position.z) - (b.kind === 'owl' ? 0 : reach), b]).filter((q) => q[0] < 0).sort((a, b) => (a[1].kind === 'owl') - (b[1].kind === 'owl') || a[0] - b[0]), hits = near1.slice(0, s.spread > 0 ? 4 : 1);
+    if (!hits.length) { if (s.combo >= 3) ctx.pop(x, y + .06, 'Streak lost', { color: '#c9d1ee', size: .7 }); s.combo = 0; return; }
+    let n = 0; for (const [, b] of hits) n += hit(p, s, b, pts) ? 1 : 0; if (n >= 2) { ctx.pop(x, y - .12, n >= 3 ? 'Triple!' : 'Double!', { size: 1.3 }); A.sfx('combo', { n }); ctx.buzz(p, 'big'); }
   }
-  function randomKind() {
-    const r = Math.random();
-    if (r < .05) return 'golden';
-    if (r < (frenzy ? .15 : .12)) return 'owl';
-    if (r < .25) return 'goose';
-    if (r < .5) return 'teal';
-    return 'mallard';
+  function add(p, s, v) { s.score = Math.max(0, s.score + v); ctx.hud.score(p, s.score); }
+  function hit(p, s, b, pts) {
+    b.hp--; const pos = b.g.position, [x, y] = scr(pos), q = pts ? Math.min(near(pts[0][0], pts[0][1], [x, y]), near(pts[1][0], pts[1][1], [x, y])) : 1; if (b.hp > 0) { A.sfx('thwack', { pitch: 1.2 }); plume(b, 5); b.vx *= 1.25; ctx.buzz(p, 'hit'); return false; }
+    b.on = false; b.vy = 4; b.spin = rand(4, 8) * (Math.random() < .5 ? 1 : -1); plume(b, 11); if (b.kind === 'owl') { s.combo = 0; add(p, s, -300); ctx.pop(x, y - .05, 'Owl! -300', { color: '#ff8a7d', size: 1.2 }); A.sfx('lose', { vol: .6 }); ctx.buzz(p, 'bad'); ctx.tell(p, 'Never shoot the owl', 'bad', 1200); st.shake(.25); return true; }
+    s.combo++; s.best = Math.max(s.best, s.combo); s.hits++; const m = mult(s) * (s.dbl > 0 ? 2 : 1), v = b.K.pts * m; add(p, s, v); const gold = b.kind === 'golden'; A.sfx(gold ? 'bell' : 'hit', { pitch: 1 + Math.min(.5, s.combo * .04) }); st.particles.burst(pos, { n: gold ? 60 : 12, colors: gold ? [0xffd23f, 0xffffff] : [p.color.hex, 0xffffff], speed: gold ? 8 : 5 });
+    if (q < .012 && b.t > .3) { add(p, s, 50); ctx.perfect(p, `Dead centre +${v + 50}`, x, y - .08); } else { ctx.pop(x, y - .06, (m > 1 ? `x${m} ` : '') + '+' + v, { size: gold ? 1.4 : .95, color: gold ? '#ffd23f' : '#fff' }); ctx.buzz(p, gold ? 'big' : 'hit'); } if (s.combo % 5 === 0) ctx.tell(p, `${s.combo} in a row`, 'good', 900); return true;
   }
-  function spawnBalloon() {
-    const kind = pick(Object.keys(POWERS));
-    balloons.push({ kind, x: rand(260, W - 260), y: H + 60, vy: -rand(80, 120), wob: rand(0, 6), alive: true });
-  }
-  function geese() {
-    const dir = Math.random() < .5 ? 1 : -1, y = rand(170, 330);
-    ctx.hud.banner('Geese overhead!', { sub: 'A whole formation', ms: 1200 });
-    for (let i = 0; i < 7; i++) { const row = Math.ceil(i / 2), side = i % 2 ? 1 : -1; const b = spawnBird('goose', { side: y + row * 34 * side, dir }); b.x -= dir * row * 90; b.life = 99; b.alt = b.y; }
-  }
+  function plume(b, n) { for (let i = 0; i < n; i++) { const k = pick(['body', 'wing', 'chest']), key = b.kind + k; if (!fMat.has(key)) fMat.set(key, new THREE.MeshStandardMaterial({ color: M[b.kind][k].color, side: THREE.DoubleSide, transparent: true })); const f = new THREE.Mesh(fGeo, fMat.get(key)); f.position.copy(b.g.position); f.scale.setScalar(rand(.7, 1.7)); f.rotation.set(rand(0, 6), rand(0, 6), rand(0, 6)); scene.add(f); feathers.push({ f, v: V(rand(-4, 4), rand(-1, 5), rand(-2, 3)), w: rand(-5, 5), t: rand(1.4, 2.6) }); } }
+  function pop(p, b) { const s = S.get(p), [t, c, sec] = POWERS[b.kind], pos = b.g.position.clone(), [x, y] = scr(pos); b.on = false; scene.remove(b.g); A.sfx('pop'); A.sfx('power', { vol: .6 }); ctx.buzz(p, 'big'); st.particles.burst(pos, { n: 46, colors: [c, 0xffffff], speed: 8 }); ctx.pop(x, y, t, { size: 1.2 }); if (b.kind === 'slow') slow = sec; else if (b.kind === 'bomb') { st.shake(.5); A.sfx('boom'); for (const q of birds) if (q.on && q.kind !== 'owl' && q.g.position.distanceTo(pos) < 13) { q.hp = 1; hit(p, s, q); } } else { s[b.kind] = sec; ctx.tell(p, { rapid: 'Hold FIRE!', spread: 'Huge shot', dbl: 'Double points' }[b.kind], 'good', 1400); } }
+  function reload(p) { const s = S.get(p); if (!shells || s.reload > 0 || s.ammo === MAG) return; s.reload = .4; A.sfx('select', { pitch: .7 }); ctx.buzz(p, 'ready'); meter(p); }
+  async function killBoss(p) { const b = boss; boss = null; bossDone = true; ctx.hud.boss(null); scene.remove(b.mark); add(p, S.get(p), 500); for (const q of ps) add(q, S.get(q), 200); A.sfx('cheer'); A.sfx('fanfare'); ctx.slow(.3, 1.1); ctx.buzz(null, 'win'); st.shake(.5); birds.push({ kind: 'eagle', K: KINDS.eagle, g: b.g, on: false, dead: 0, vy: 5, vx: 2, spin: 2.4, t: 9, ph: 0 }); plume({ kind: 'eagle', g: b.g }, 40); ctx.hud.banner(`${p.name} brought it down`, { sub: '+500, and +200 for everyone', ms: 1900, tone: 'good' }); await ctx.wait(1.6); await st.replay({ seconds: 2, speed: .5, camera: (c, k) => { c.position.set(Math.sin(k * 1.6) * 9, 6 + k * 3, -10); c.lookAt(b.px, b.py, Z); } }); end(); }
+  function end() { if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null); ctx.hud.boss(null); ctx.finish({ ranking: ps.map((p) => { const s = S.get(p); return { p, score: s.score, line: `${s.hits} hits · ${s.shots ? Math.round(Math.min(1, s.hits / s.shots) * 100) : 0}% on target · best streak ${s.best}`, best: ctx.best(p, s.score) }; }).sort((a, b) => b.score - a.score) }); }
 
-  /* ---------------- flow ---------------- */
-  async function begin() {
-    ctx.hud.banner(shells ? 'Two Shells' : frenzy ? 'Flock Frenzy' : 'Open Season', {
-      sub: shells ? 'Two shells, then reload. Make them count.' : frenzy ? 'Keep hitting to build the multiplier' : 'Gold birds = 500 · never shoot the owl', ms: 2200, center: true,
-    });
-    await ctx.wait(2.4); await ctx.hud.countdown(3); started = true;
-    A.music.play(frenzy ? 'action' : 'tension');
-    if (shells) nextWave();
-  }
-  begin();
-  function nextWave() {
-    WV.n++; if (WV.n > WV.total) return end();
-    WV.left = 4 + WV.n + Math.ceil(ps.length * 1.2); WV.spawnT = 1.2; WV.gap = 0;
-    for (const [p, s] of S) { s.ammo = MAG; s.reload = 0; ctx.set(p, { meter: { value: 1, label: `Shells ${MAG} / ${MAG}` } }); }
-    ctx.hud.banner(`Wave ${WV.n} of ${WV.total}`, { sub: WV.n === WV.total ? 'Final wave' : `${WV.left} birds`, ms: 1300 });
-    if (WV.n > 1) balloons.length < 2 && spawnBalloon();
-  }
-
-  /* ---------------- shooting ---------------- */
-  const aim = (p) => { const [x, y] = p.m.screen(); return [x * W, y * H]; };
-  function multOf(s) { return frenzy ? Math.min(8, 1 + Math.floor(s.combo / 2)) : Math.min(5, 1 + Math.floor(s.combo / 3)); }
-  function shoot(p, auto = false) {
-    if (!started || over) return;
-    const s = S.get(p);
-    if (s.cd > 0) return;
-    if (shells) {
-      if (s.reload > 0) return;
-      if (s.ammo <= 0) { if (!auto) { A.sfx('miss', { pitch: 1.8, vol: .5 }); ctx.buzz(p, [15, 25, 15]); } return; }
-      s.ammo--; ctx.set(p, { meter: { value: s.ammo / MAG, label: s.ammo ? `Shells ${s.ammo} / ${MAG}` : 'Flick up to reload' } });
-    }
-    s.cd = s.rapid > 0 ? .085 : .2; s.shots++; s.flash = 1; s.recoil = 1;
-    A.sfx('shot', { pitch: .85 + p.slot * .04 + (s.rapid > 0 ? .2 : 0), vol: s.rapid > 0 ? .45 : .75 });
-    const [x, y] = aim(p);
-    const reach = (s.spread > 0 ? 120 : 30) * (easy ? 1.35 : hard ? .85 : 1);
-    // balloons first
-    for (const bl of balloons) if (bl.alive && Math.hypot(bl.x - x, bl.y - y) < 46 + reach * .5) { popBalloon(p, bl); return; }
-    const near = birds.filter((b) => b.alive && Math.hypot(b.x - x, b.y - y) < b.r + reach).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
-    const hits = s.spread > 0 ? near.slice(0, 4) : near.slice(0, 1);
-    if (!hits.length) {
-      if (s.combo >= 3) cv.pop(x, y + 60, 'Combo lost', { color: '#c9d1ee', shadow: null, size: 34, life: .6 });
-      s.combo = 0; cv.particles.burst(x, y, { n: 5, colors: ['rgba(255,255,255,.5)'], speed: 120, gravity: 0, size: 5, life: .35 });
-      return;
-    }
-    let killed = 0;
-    for (const b of hits) killed += hitBird(p, b, x, y) ? 1 : 0;
-    if (killed >= 2) { cv.pop(x, y - 110, killed >= 3 ? 'TRIPLE!' : 'DOUBLE!', { color: '#fff', shadow: p.color.hex, size: 70 }); A.sfx('combo'); ctx.buzz(p, [30, 30, 60]); }
-  }
-  function hitBird(p, b, x, y) {
-    const s = S.get(p);
-    b.hp--; b.hitT = .15;
-    if (b.hp > 0) { A.sfx('thwack', { pitch: 1.2 }); cv.particles.burst(b.x, b.y, { n: 8, colors: [b.K.body, '#e8e2d6'], speed: 260, size: 6, gravity: 300 }); b.vx *= 1.25; b.flee = true; return false; }
-    b.alive = false; b.dead = .001; b.vy = -220; b.spin = rand(5, 9) * (Math.random() < .5 ? 1 : -1);
-    for (let i = 0; i < 9; i++) feathers.push({ x: b.x, y: b.y, vx: rand(-160, 160), vy: rand(-220, 40), rot: rand(0, 6), vr: rand(-6, 6), c: Math.random() < .5 ? b.K.body : b.K.wing, life: rand(1.2, 2) });
-    if (b.kind === 'owl') {
-      s.combo = 0; s.score = Math.max(0, s.score + b.K.pts); ctx.hud.score(p, s.score);
-      cv.pop(b.x, b.y - 50, 'OWL! -300', { color: '#fff', shadow: C.red, size: 60 }); A.sfx('lose', { vol: .6 }); ctx.buzz(p, [90, 50, 90]); cv.shake(10);
-      return true;
-    }
-    s.combo++; s.best = Math.max(s.best, s.combo); s.hits++;
-    const m = multOf(s) * (s.dbl > 0 ? 2 : 1), pts = b.K.pts * m;
-    s.score += pts; ctx.hud.score(p, s.score);
-    cv.pop(b.x, b.y - b.r - 16, (m > 1 ? `x${m} ` : '') + '+' + pts, { color: b.kind === 'golden' ? C.gold : '#fff', shadow: p.color.hex, size: b.kind === 'golden' ? 74 : 54 });
-    cv.particles.burst(b.x, b.y, { n: b.kind === 'golden' ? 34 : 14, colors: b.kind === 'golden' ? [C.gold, '#fff3c4', p.color.hex] : [p.color.hex, '#fff'], speed: 460, size: 7 });
-    A.sfx(b.kind === 'golden' ? 'bell' : 'hit', { pitch: 1 + Math.min(.5, s.combo * .04) });
-    if (b.kind === 'golden') { cv.shake(9); ctx.buzz(p, [40, 30, 90]); } else ctx.buzz(p, 22);
-    if (s.combo > 0 && s.combo % (frenzy ? 6 : 5) === 0) { cv.pop(x, y + 80, `${s.combo} in a row!`, { color: C.gold, shadow: null, size: 40, life: .8 }); }
-    if (shells) WV.gap = 0;
-    return true;
-  }
-  function popBalloon(p, bl) {
-    const s = S.get(p), P = POWERS[bl.kind];
-    bl.alive = false; A.sfx('pop'); A.sfx('power', { pitch: 1.3, vol: .6 }); ctx.buzz(p, [20, 30, 40]);
-    cv.particles.burst(bl.x, bl.y, { n: 26, colors: [P.col, '#fff'], speed: 520, size: 8 });
-    cv.pop(bl.x, bl.y - 60, P.label, { color: P.col, shadow: null, size: 64 });
-    if (bl.kind === 'slow') { slow = P.t; ctx.hud.banner('Slow-mo!', { sub: `${p.name} slowed the sky`, ms: 1000 }); }
-    else if (bl.kind === 'bomb') {
-      const hit = birds.filter((b) => b.alive && b.kind !== 'owl' && Math.hypot(b.x - bl.x, b.y - bl.y) < 520);
-      cv.shake(16); A.sfx('boom');
-      for (const b of hit) { b.hp = 1; hitBird(p, b, b.x, b.y); }
-    } else s[bl.kind] = P.t;
-  }
-  function reload(p) {
-    const s = S.get(p); if (!shells || s.reload > 0 || s.ammo === MAG) return;
-    s.reload = .45; A.sfx('power', { pitch: 1.7, vol: .5 }); ctx.buzz(p, [15, 40, 15]);
-    ctx.set(p, { meter: { value: 0, label: 'Reloading…' } });
-  }
-
-  function end() {
-    if (over) return; over = true; A.music.stop(.8); ctx.hud.timer(null);
-    ctx.hud.banner(shells ? 'Last wave!' : 'Time!', { ms: 1400, center: true });
-    const ranking = ps.map((p) => {
-      const s = S.get(p), acc = s.shots ? Math.round(s.hits / s.shots * 100) : 0;
-      return { p, score: s.score, line: `${s.hits} birds · ${acc}% accuracy · best streak ${s.best}`, best: ctx.best(p, s.score) };
-    }).sort((a, b) => b.score - a.score);
-    setTimeout(() => ctx.finish({ ranking }), 1200);
-  }
-
-  /* ---------------- drawing ---------------- */
-  function paintSky(g) {
-    const sky = g.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#0d1433'); sky.addColorStop(.38, '#3a2a5e'); sky.addColorStop(.62, '#c9645a'); sky.addColorStop(.74, '#f2a75c'); sky.addColorStop(.75, '#2c2238'); sky.addColorStop(1, '#120d1a');
-    g.fillStyle = sky; g.fillRect(0, 0, W, H);
-    // low sun
-    const sx = W * .68, sy = H * .7;
-    let r = g.createRadialGradient(sx, sy, 10, sx, sy, 520); r.addColorStop(0, 'rgba(255,214,150,.9)'); r.addColorStop(.12, 'rgba(255,170,100,.5)'); r.addColorStop(1, 'rgba(255,120,80,0)');
-    g.fillStyle = r; g.fillRect(0, 0, W, H * .75);
-    g.fillStyle = '#ffe2ae'; g.beginPath(); g.arc(sx, sy, 58, Math.PI, 0); g.fill();
-    // far hills and a tree line
-    g.fillStyle = '#4a3352'; g.beginPath(); g.moveTo(0, H * .75); for (let x = 0; x <= W; x += 40) g.lineTo(x, H * .75 - 60 - Math.sin(x / 260) * 34 - Math.sin(x / 90) * 10); g.lineTo(W, H * .75); g.fill();
-    g.fillStyle = '#2a1f33'; g.beginPath(); g.moveTo(0, H * .75); for (let x = 0; x <= W; x += 14) g.lineTo(x, H * .75 - 22 - Math.abs(Math.sin(x * .13) * 26) - Math.sin(x / 140) * 14); g.lineTo(W, H * .75); g.fill();
-    // water with the sun's reflection
-    const wa = g.createLinearGradient(0, H * .75, 0, H); wa.addColorStop(0, '#5a3a4f'); wa.addColorStop(1, '#140f1c');
-    g.fillStyle = wa; g.fillRect(0, H * .75, W, H * .25);
-    for (let i = 0; i < 26; i++) { const y = H * .755 + i * 9, w = 220 - i * 6 + rand(-30, 30); g.fillStyle = `rgba(255,200,140,${.5 - i * .017})`; g.fillRect(sx - w / 2 + rand(-20, 20), y, w, 3); }
-    // soft vignette
-    const v = g.createRadialGradient(W / 2, H * .45, H * .3, W / 2, H / 2, W * .75); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.55)');
-    g.fillStyle = v; g.fillRect(0, 0, W, H);
-  }
-  function drawCloud(g, c) {
-    g.save(); g.translate(c.x, c.y); g.scale(c.s * 1.6, c.s * .5); g.fillStyle = 'rgba(255,190,170,.10)';
-    for (const [x, y, r] of [[0, 0, 60], [55, 10, 45], [-55, 12, 42], [20, -20, 40]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
-    g.restore();
-  }
-  function drawBird(g, b, t) {
-    const K = b.K, k = b.r / 34;
-    g.save(); g.translate(b.x, b.y); g.rotate(b.rot); g.scale(b.face * k, k);
-    if (K.glow && b.alive) { g.shadowColor = '#ffd36b'; g.shadowBlur = 26; }
-    const fl = b.alive ? Math.sin(b.flap) : -.35;
-    const wing = (shade, off) => {
-      g.fillStyle = shade; g.beginPath(); g.moveTo(-10 + off, -6);
-      g.quadraticCurveTo(-18 + off, -26 * fl - 10, -30 + off, -48 * fl);
-      g.quadraticCurveTo(-4 + off, -30 * fl, 12 + off, -6); g.closePath(); g.fill();
-    };
-    if (K.owl) {
-      wing(K.wing, -4);
-      g.fillStyle = K.body; g.beginPath(); g.ellipse(0, 0, 26, 24, 0, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#e8d8b8'; g.beginPath(); g.ellipse(10, -6, 15, 14, 0, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#f6c453'; for (const ex of [4, 16]) { g.beginPath(); g.arc(ex, -8, 4.5, 0, Math.PI * 2); g.fill(); }
-      g.fillStyle = '#111'; for (const ex of [4, 16]) { g.beginPath(); g.arc(ex, -8, 2, 0, Math.PI * 2); g.fill(); }
-      g.fillStyle = K.beak; g.beginPath(); g.moveTo(10, -3); g.lineTo(13, 3); g.lineTo(7, 3); g.fill();
-      wing(K.wing, 4);
-      g.restore(); return;
-    }
-    wing(K.wing, -3);
-    // tail, body, neck, head
-    g.fillStyle = K.wing; g.beginPath(); g.moveTo(-26, -2); g.lineTo(-42, -8); g.lineTo(-40, 6); g.closePath(); g.fill();
-    const bodyG = g.createLinearGradient(0, -14, 0, 14); bodyG.addColorStop(0, K.body); bodyG.addColorStop(1, K.wing);
-    g.fillStyle = bodyG; g.beginPath(); g.ellipse(0, 0, 30, 12, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = K.head; g.beginPath(); g.moveTo(18, -6); g.quadraticCurveTo(26, -14, 30, -12); g.lineTo(28, -2); g.closePath(); g.fill();
-    g.beginPath(); g.arc(31, -12, 7.5, 0, Math.PI * 2); g.fill();
-    if (K.cheek) { g.fillStyle = '#e9e6df'; g.beginPath(); g.ellipse(31, -10, 4, 3, .3, 0, Math.PI * 2); g.fill(); }
-    if (b.kind === 'mallard') { g.fillStyle = '#efe9dc'; g.fillRect(22, -6.5, 6, 2); }
-    g.fillStyle = K.beak; g.beginPath(); g.moveTo(37, -14); g.lineTo(46, -11); g.lineTo(37, -9); g.closePath(); g.fill();
-    g.fillStyle = '#0b0b0b'; g.beginPath(); g.arc(33, -14, 1.6, 0, Math.PI * 2); g.fill();
-    wing(K.wing === '#55524c' ? '#605d56' : K.body, 3);
-    if (b.hitT > 0) { g.globalAlpha = b.hitT / .15; g.fillStyle = '#fff'; g.beginPath(); g.ellipse(0, 0, 32, 14, 0, 0, Math.PI * 2); g.fill(); }
-    g.restore();
-  }
-  function drawBalloon(g, bl, t) {
-    const P = POWERS[bl.kind], x = bl.x + Math.sin(bl.wob) * 18, y = bl.y;
-    g.save(); g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y + 46); g.quadraticCurveTo(x + 12, y + 80, x - 4, y + 120); g.stroke();
-    g.shadowColor = P.col; g.shadowBlur = 30;
-    const gr = g.createRadialGradient(x - 14, y - 16, 4, x, y, 50); gr.addColorStop(0, '#fff'); gr.addColorStop(.25, P.col); gr.addColorStop(1, 'rgba(0,0,0,.35)');
-    g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, 40, 46, 0, 0, Math.PI * 2); g.fill();
-    g.shadowBlur = 0; uiText(g, P.label, x, y + 2, { size: P.label.length > 4 ? 17 : 24, color: '#0a0e1a', weight: 700 });
-    g.restore();
-  }
-  function drawReeds(g, t, front) {
-    for (const r of REEDS) {
-      if (r.dark !== front) continue;
-      const sway = Math.sin(t * 1.3 + r.ph) * 8 + Math.sin(t * .5 + r.x * .01) * 6, base = H + 8;
-      g.strokeStyle = front ? '#0b0810' : '#1f1726'; g.lineWidth = r.w; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(r.x, base); g.quadraticCurveTo(r.x + sway * .3, base - r.h * .5, r.x + sway, base - r.h); g.stroke();
-      if (r.cat) { g.fillStyle = front ? '#140d0c' : '#2e2028'; g.beginPath(); g.ellipse(r.x + sway * .96, base - r.h + 22, 6, 20, sway * .01, 0, Math.PI * 2); g.fill(); }
-    }
-  }
-  function drawPlayerAim(g, p, s, t) {
-    const [x, y] = aim(p), rc = s.recoil * 10;
-    crosshair(g, p.color, x, y - rc, { r: s.spread > 0 ? 40 : 24, firing: s.flash });
-    if (s.flash > .5) { g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = `rgba(255,230,170,${s.flash * .5})`; g.beginPath(); g.arc(x, y - rc, 26 * s.flash, 0, Math.PI * 2); g.fill(); g.restore(); }
-    // power rings
-    let ring = 0;
-    for (const k of ['rapid', 'spread', 'dbl']) if (s[k] > 0) {
-      const P = POWERS[k]; g.save(); g.strokeStyle = P.col; g.lineWidth = 5; g.globalAlpha = .9; g.beginPath();
-      g.arc(x, y, 64 + ring * 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (s[k] / P.t)); g.stroke(); g.restore(); ring++;
-    }
-    const m = multOf(s) * (s.dbl > 0 ? 2 : 1);
-    if (m > 1) uiText(g, `x${m}`, x + 58, y - 52, { size: 30, color: s.dbl > 0 ? POWERS.dbl.col : C.gold, weight: 700 });
-    if (shells) for (let i = 0; i < MAG; i++) { g.fillStyle = i < s.ammo && s.reload <= 0 ? '#e9c46a' : 'rgba(255,255,255,.18)'; roundRect(g, x - 16 + i * 20, y + 52, 12, 26, 4); g.fill(); }
-    if (ps.length > 1) uiText(g, p.name, x, y + (shells ? 98 : 62), { size: 22, color: p.color.hex, weight: 700 });
-  }
-
-  /* ---------------- loop ---------------- */
   return {
-    update(dtReal) {
-      const g = cv.begin(dtReal), t = ctx.time;
-      const dt = dtReal * (slow > 0 ? .45 : 1);
-      g.drawImage(bg, 0, 0);
-      for (const c of CLOUDS) { c.x += c.v * dtReal; if (c.x > W + 200) c.x = -200; drawCloud(g, c); }
-      drawReeds(g, t, false);
-      if (started && !over) {
-        if (!shells) {
-          time -= dtReal; ctx.hud.timer(time); if (time <= 0) end();
-          spawnT -= dt;
-          if (spawnT <= 0) {
-            if (frenzy) { const n = Math.round(rand(3, 5) + ps.length * .6); for (let i = 0; i < n; i++) setTimeout(() => !over && spawnBird(randomKind()), i * 140); spawnT = rand(2, 2.8) / D; }
-            else { spawnBird(randomKind()); if (ps.length > 2 && Math.random() < .5) spawnBird(randomKind()); spawnT = rand(.8, 1.4) / (D * (.8 + ps.length * .15)); }
-          }
-          if (!frenzy) { geeseT -= dtReal; if (geeseT <= 0) { geese(); geeseT = 26; } }
-          balloonT -= dtReal; if (balloonT <= 0) { spawnBalloon(); balloonT = rand(9, 14); }
-        } else {
-          if (WV.left > 0) { WV.spawnT -= dt; if (WV.spawnT <= 0) { spawnBird(randomKind()); WV.left--; WV.spawnT = rand(.7, 1.5) / D; } }
-          else if (!birds.some((b) => b.alive)) { WV.gap += dtReal; if (WV.gap > 1.2) nextWave(); }
-        }
-        if (slow > 0) slow -= dtReal;
+    update(dt) {
+      if (st.replaying) { st.render(dt); return; } tick(dt); const h = dt * (slow > 0 ? .4 : 1); slow = Math.max(0, slow - dt);
+      if (live && !over) {
+        if (!shells && !bossDone) { if (!boss) { time -= dt; ctx.hud.timer(Math.max(0, time)); } ctx.heat(Math.min(1, 1 - time / total)); if (!boss && time <= 0) { ctx.hud.timer(null); startBoss(); } }
+        if (!boss && !bossDone) {
+          const n = birds.filter((b) => b.on).length; if (!shells) { spawnT -= h; const k = 1 - time / total; if (spawnT <= 0 && n < (frenzy ? 14 : 10)) { const m = frenzy ? 2 + Math.floor(Math.random() * 3) : 1 + Math.floor(Math.random() * (1 + k * 2 + ps.length * .3)); for (let i = 0; i < m; i++) ctx.wait(i * .13).then(() => !over && !boss && spawn(kindNow())); spawnT = (frenzy ? rand(.6, 1.1) : rand(1.1, 2) - k * .5) / D; } geeseT -= dt; if (geeseT <= 0 && !frenzy) { geeseT = 24; geese(); } }
+          else if (W.n) { W.t -= h; if (W.left > 0 && W.t <= 0) { const m = Math.min(W.left, 2); for (let i = 0; i < m; i++) spawn(kindNow()); W.left -= m; W.t = rand(1.2, 2) / D; } if (!W.left && !n) { W.gap += dt; if (W.gap > 1) { W.gap = -99; nextWave(); } } }
+          balloonT -= dt; if (balloonT <= 0) { balloonT = rand(9, 13); if (balls.length < 2) balloon(); }
+        } else if (boss) { // the eagle circles and dives; the mark moves over its body
+          const b = boss; b.t += h; b.life -= dt; b.hit = Math.max(0, b.hit - dt * 4); const x = Math.sin(b.t * .75) * HW * .6, y = CY + Math.sin(b.t * 1.3) * 5 + 1, dx = x - b.px; b.px += dx * Math.min(1, dt * 2); b.py += (y - b.py) * Math.min(1, dt * 2); b.g.position.set(b.px, b.py, Z + Math.sin(b.t * .9) * 3); const yw = dx > 0 ? -.5 : Math.PI + .5; b.g.rotation.y += (yw - b.g.rotation.y) * Math.min(1, dt * 3); b.g.rotation.z = Math.cos(b.t * 1.3) * .2; b.g.scale.setScalar(KINDS.eagle.r * (1 + b.hit * .05)); flap(b.g, b.t * 5.5, .9); if ((b.move = (b.move || 0) - dt) <= 0) { b.move = 2.2; b.off = V(rand(-2.4, 2.4), rand(-.6, 1.2), 3.4); } b.mark.position.copy(b.g.position).add(b.off); b.mark.scale.setScalar(2 + Math.sin(ctx.time * 9) * .4); ctx.hud.boss('Great eagle', b.hp / b.max); if (b.life <= 0) { scene.remove(b.g, b.mark); boss = null; bossDone = true; ctx.hud.boss(null); ctx.hud.banner('The eagle got away', { ms: 1300 }); ctx.wait(1.4).then(end); } }
       }
-      // birds
       for (const b of birds) {
-        b.t += dt; b.flap += dt * (b.alive ? (b.kind === 'teal' ? 22 : b.kind === 'goose' ? 11 : 16) : 0); b.hitT = Math.max(0, b.hitT - dtReal);
-        if (b.alive) {
-          if (!b.flee && b.t > b.life) b.flee = true;
-          if (b.flee) { b.vy = Math.max(b.vy - 520 * dt, -480); }
-          else if (b.y > b.alt) b.vy = Math.min(b.vy + 300 * dt, -80); else b.vy += (Math.sin(b.t * 2.2 + b.weave) * 60 - b.vy) * Math.min(1, dt * 3);
-          if (b.zig && Math.sin(b.t * b.zig * Math.PI) * Math.sin((b.t - dt) * b.zig * Math.PI) < 0) { b.vx = -b.vx; b.face = Math.sign(b.vx); }
-          if (b.x < 120 && b.vx < 0 && !b.flee && b.life < 90) { b.vx = -b.vx; b.face = 1; }
-          if (b.x > W - 120 && b.vx > 0 && !b.flee && b.life < 90) { b.vx = -b.vx; b.face = -1; }
-          b.x += b.vx * dt; b.y += b.vy * dt; b.rot = clamp(b.vy / 1400, -.35, .35) * b.face;
-        } else { b.dead += dt; b.vy += 1500 * dt; b.y += b.vy * dt; b.x += b.vx * .15 * dt; b.rot += b.spin * dt; }
+        b.t += h; const g = b.g, p = g.position; if (b.on) {
+          b.ph += h * (b.kind === 'goose' || b.kind === 'owl' ? 8 : 15); const rise = p.y < b.alt - .4 && b.life < 90; b.vy += ((rise ? 7.5 : (b.alt - p.y) * 1.4 + Math.sin(b.t * 2 + b.wv) * 1.2) - b.vy) * Math.min(1, h * 2.2); if (b.kind === 'golden') { b.zig -= h; if (b.zig <= 0) { b.zig = rand(.5, 1.1); b.vx *= -1; b.alt = CY + rand(-5, 8); } } b.life -= h; if (b.life < 0) { b.alt = CY + 26; b.vy += h * 9; } else if (Math.abs(p.x) > HW * .92 && b.life < 90 && Math.sign(p.x) === Math.sign(b.vx)) b.vx *= -1;
+          p.x += b.vx * h; p.y += b.vy * h; const yw = b.vx > 0 ? -.35 : Math.PI + .35; b.yaw += (yw - b.yaw) * Math.min(1, h * 7); g.rotation.set(0, b.yaw, 0); g.userData.b.rotation.z = clamp(b.vy * .07, -.5, .8); g.userData.b.rotation.x = Math.sin(b.t * 1.6 + b.wv) * .25; flap(g, b.ph, b.kind === 'goose' ? .8 : 1); if (p.y > CY + 22 || (b.life > 90 && Math.abs(p.x) > HW * 1.4 + 20 && Math.sign(p.x) === Math.sign(b.vx))) b.gone = true;
+        } else { b.vy -= 17 * h; p.y += b.vy * h; p.x += b.vx * .5 * h; g.rotation.z += b.spin * h; flap(g, 1.1, .7); if (p.y < 0) { b.gone = true; A.sfx('splash', { vol: .5 }); st.particles.burst(V(p.x, .1, p.z), { n: 26, colors: [0xffffff, 0xbfe0f0], speed: 6, life: .7, gravity: -14 }); } }
+        if (b.gone) scene.remove(g);
       }
-      for (let i = birds.length - 1; i >= 0; i--) {
-        const b = birds[i];
-        if (!b.alive && b.y > H - 90) { cv.particles.burst(b.x, H - 90, { n: 10, colors: ['rgba(200,220,255,.7)'], speed: 260, gravity: 900, size: 5 }); birds.splice(i, 1); continue; }
-        if (b.alive && (b.y < -120 || b.x < -260 || b.x > W + 260)) { birds.splice(i, 1); }
+      for (let i = birds.length - 1; i >= 0; i--) if (birds[i].gone) birds.splice(i, 1);
+      for (const b of balls) { if (!b.on) continue; b.g.position.y += b.vy * h; b.g.position.x += Math.sin(ctx.time * 1.4 + b.wb) * h; if (b.g.position.y > CY + 17) { b.on = false; scene.remove(b.g); } } for (let i = balls.length - 1; i >= 0; i--) if (!balls[i].on) balls.splice(i, 1);
+      for (let i = feathers.length - 1; i >= 0; i--) { const f = feathers[i]; f.t -= dt; f.v.multiplyScalar(1 - 1.8 * dt); f.v.y -= 3 * dt; f.f.position.addScaledVector(f.v, dt); f.f.position.x += Math.sin(f.t * 5 + i) * dt; f.f.rotation.x += f.w * dt; f.f.rotation.z += f.w * .5 * dt; if (f.t <= 0) { scene.remove(f.f); feathers.splice(i, 1); } }
+      const tg = targets(); for (const p of ps) {
+        const s = S.get(p), g = guns.get(p), u = g.userData; s.cd = Math.max(0, s.cd - dt); for (const k of ['rapid', 'spread', 'dbl']) s[k] = Math.max(0, s[k] - dt); if (s.reload > 0) { s.reload -= dt; if (s.reload <= 0) { s.ammo = MAG; A.sfx('select', { pitch: 1.4 }); ctx.buzz(p, 'ready'); meter(p); } } [s.x, s.y] = ctx.aim(p, tg); if (s.rapid > 0 && ctx.btn(p, 'fire')) shoot(p, null, true);
+        const hot = tg.some((q) => near(s.x, s.y, [q.x, q.y]) < q.r - .03); ctx.cursor(p, s.x, s.y, { size: s.spread > 0 ? 2.2 : 1, ring: true, hot, dim: shells && !s.ammo }); g.visible = p.connected; const at = st.at(s.x, s.y, Z); g.lookAt(g.position.x * 2 - at.x, g.position.y * 2 - at.y, g.position.z * 2 - at.z); u.k = Math.max(0, u.k - dt * 7); g.rotateX(u.k * .16 - (s.reload > 0 ? .5 : 0)); g.position.z = -2.1 + u.k * .16; u.f.material.opacity = u.k > .55 ? .95 : 0;
       }
-      for (const b of birds) drawBird(g, b, t);
-      // feathers drift down
-      for (let i = feathers.length - 1; i >= 0; i--) {
-        const f = feathers[i]; f.life -= dtReal; if (f.life <= 0) { feathers.splice(i, 1); continue; }
-        f.vy = Math.min(f.vy + 300 * dtReal, 90); f.vx *= .98; f.x += (f.vx + Math.sin(f.rot) * 40) * dtReal; f.y += f.vy * dtReal; f.rot += f.vr * dtReal;
-        g.save(); g.translate(f.x, f.y); g.rotate(f.rot); g.globalAlpha = Math.min(1, f.life); g.fillStyle = f.c; g.beginPath(); g.ellipse(0, 0, 9, 3, 0, 0, Math.PI * 2); g.fill(); g.restore();
-      }
-      for (const bl of balloons) { bl.wob += dtReal * 1.6; bl.y += bl.vy * dt; }
-      for (let i = balloons.length - 1; i >= 0; i--) if (!balloons[i].alive || balloons[i].y < -140) balloons.splice(i, 1);
-      for (const bl of balloons) drawBalloon(g, bl, t);
-      drawReeds(g, t, true);
-      if (slow > 0) { g.fillStyle = `rgba(61,220,151,${.08 + Math.sin(t * 6) * .03})`; g.fillRect(0, 0, W, H); letter(g, 'SLOW-MO', W / 2, 150, { size: 46, color: '#3ddc97', shadow: null }); }
-      // players
-      for (const p of ps) {
-        const s = S.get(p);
-        s.cd -= dtReal; s.flash = Math.max(0, s.flash - dtReal * 6); s.recoil = Math.max(0, s.recoil - dtReal * 9);
-        for (const k of ['rapid', 'spread', 'dbl']) if (s[k] > 0) s[k] = Math.max(0, s[k] - dtReal);
-        if (s.reload > 0) { s.reload -= dtReal; if (s.reload <= 0) { s.ammo = MAG; ctx.set(p, { meter: { value: 1, label: `Shells ${MAG} / ${MAG}` } }); } }
-        if (s.rapid > 0 && ctx.btn(p, 'fire')) shoot(p, true);
-        if (p.connected) drawPlayerAim(g, p, s, t);
-      }
-      cv.end(dtReal);
+      st.render(dt);
     },
-    onButton(p, id, down) { if (!down) return; if (id === 'fire') shoot(p); else if (id === 'reload') reload(p); },
+    onButton(p, id, down, m) { if (!down) return; if (id === 'fire') shoot(p, m); if (id === 'reload') reload(p); },
     onEvent(p, ev) { if (ev.e === 'flick' && ev.dir === 'up') reload(p); },
     destroy() {},
   };
+}
+
+function buildPlace(st, place) {
+  const s = st.scene, g = still(new THREE.Group()), T = []; s.add(g);
+  const sky = [[0x1b2a52, 0xf2a468, 0x2a2430], [0x2f78bf, 0xcfe4ee, 0x3a5a50], [0x8fb0cc, 0xe8eef2, 0xcfdbe4]][place]; st.setSky(...sky); const sunAt = [V(60, 26, -340), V(-160, 190, -240), V(120, 120, -300)][place]; st.sun.position.copy(sunAt.clone().multiplyScalar(.1)).add(V(place ? 0 : -8, 6, place ? 40 : 34)); st.sun.color.set([0xffb27a, 0xfff2da, 0xfff6ea][place]); st.sun.intensity = [3, 3, 2.4][place]; st.hemi.intensity = [1.5, .9, 1.1][place];
+  const sun = glowSprite([0xffb060, 0xfff4d8, 0xffffff][place], [190, 120, 110][place], .95); sun.position.copy(sunAt); sun.material.fog = false; g.add(sun); if (!place) { const c = new THREE.Mesh(new THREE.CircleGeometry(15, 40), new THREE.MeshBasicMaterial({ color: 0xffedc8, fog: false, toneMapped: false })); c.position.copy(sunAt); c.position.z += 14; sun.material.opacity = .7; g.add(c); }
+  const w = water(900, [0x3a3444, 0x1f5f7c, 0x7f9fb2][place], 90, {}); w.position.set(0, 0, -300); g.add(w); T.push((dt) => w.tick(dt));
+  if (!place) for (let i = 0; i < 26; i++) { const d = 40 + i * 9, m = new THREE.Mesh(new THREE.PlaneGeometry(rand(8, 18) * (.5 + i * .06), .5 + i * .05), new THREE.MeshBasicMaterial({ color: 0xffb268, transparent: true, opacity: .34, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); m.rotation.x = -Math.PI / 2; m.position.set(d * .176 + rand(-2, 2), .06, -d); g.add(m); T.push(() => { m.material.opacity = .2 + Math.sin(performance.now() * .002 + i * 2) * .14; }); }
+  const H = [26, 118, 80][place], hill = terrain(760, 260, 150, 52, (x, z) => { const d = clamp((130 - z - 40) / 170, 0, 1), k = fbm(x * .011 + 3, z * .014 + 5, 5, true); return -3 + Math.pow(d, 1.25) * H * (Math.pow(k, 2) * 1.35 + .12) * (.55 + Math.min(1, Math.abs(x) / 150) * .55); }, (h, sl, x, z) => { const n = noise(x * .3, z * .3) * .18 + .86; if (place === 0) { const f = clamp(h / 24, 0, 1); return [.1 * n + f * .05, .11 * n + f * .02, .12 * n + f * .05]; } const snow = clamp((h - (place === 1 ? 52 : 2) + noise(x * .08, z * .08) * 24) / 14, 0, 1) * clamp(1.25 - sl * (place === 1 ? 2 : 1.2), .1, 1), rock = [.3 * n, .29 * n, .29 * n], gr = [.09 * n, .17 * n, .07 * n], q = clamp((h - 14) / 24 + sl * .8, 0, 1); return [0, 1, 2].map((i) => (gr[i] * (1 - q) + rock[i] * q) * (1 - snow) + [.86, .9, .95][i] * snow); }); hill.position.set(0, 0, -270); g.add(hill);
+  { // trees along the far shore: narrow dark firs, or soft round marsh trees
+    if (place) forest(g, Array.from({ length: 420 }, () => [rand(-300, 300), -.3, -138 - Math.abs(rand(-1, 1) + rand(-1, 1)) * 22, rand(7, 15)]), 'pine', place === 2 ? ['#1c2a2c', '#2b3d40', '#43585b', '#6d8386', '#a9babd', '#e8f0f3'] : PINE); else { const n = 520, tg = place ? new THREE.ConeGeometry(1.5, 9, 7) : new THREE.IcosahedronGeometry(3, 1), I = new THREE.InstancedMesh(tg, mat(0xffffff, 1), n), m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(); for (let i = 0; i < n; i++) { const x = rand(-300, 300), z = -140 - Math.abs(rand(-1, 1) + rand(-1, 1)) * 20, k = rand(.6, 1.5) * (place ? 1 : .8); q.setFromAxisAngle(V(0, 1, 0), rand(0, 6)); m.compose(V(x, place ? 3.4 * k : 1.3 * k, z), q, V(k, k * rand(.8, 1.3) * (place ? 1 : .7), k)); I.setMatrixAt(i, m); c.setHSL(place ? .33 : .08, place === 1 ? .35 : .12, [.045, .11, .3][place] * rand(.7, 1.3)); if (place === 2) c.setHSL(.55, .1, rand(.3, .62)); I.setColorAt(i, c); } I.frustumCulled = false; g.add(I); } }
+  { // reeds in front, moving in the wind
+    const n = 420, rg = new THREE.PlaneGeometry(.07, 1, 1, 4); rg.translate(0, .5, 0); const mt = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .9, side: THREE.DoubleSide }), wind = { value: 0 }; mt.onBeforeCompile = (sh) => { sh.uniforms.uT = wind; sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vec4 iw = instanceMatrix * vec4(0.,0.,0.,1.); transformed.x += (sin(uT*1.6 + iw.x*.7 + iw.z) * .9 + 1.) * position.y * position.y * 1.6;'); }; const I = new THREE.InstancedMesh(rg, mt, n), m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), tops = []; for (let i = 0; i < n; i++) { const z = -rand(9, 27), x = rand(-1, 1) * -z * .85, k = rand(1, 2.4) * (Math.abs(x) > -z * .35 ? 1.25 : .7); q.setFromAxisAngle(V(0, 1, 0), rand(-.6, .6)); m.compose(V(x, -.1, z), q, V(1, k, 1)); I.setMatrixAt(i, m); c.setHSL([.09, .2, .11][place] + rand(-.02, .02), [.35, .42, .2][place], [.12, .2, .42][place] * rand(.6, 1.3)); I.setColorAt(i, c); if (i % 6 === 0) tops.push([x, k, z]); } I.frustumCulled = false; g.add(I); T.push((dt) => { wind.value += dt; }); const C = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.07, .34, 4, 8), mat([0x2a1a10, 0x4a2f1a, 0x8a7560][place], .95), tops.length); tops.forEach(([x, k, z], i) => { m.makeTranslation(x + .02, k * .92, z); C.setMatrixAt(i, m); }); C.frustumCulled = false; g.add(C); }
+  if (place === 2) { const k = weather(st, 'snow', 420, 40); T.push((dt) => k.tick(dt)); } return (dt) => T.forEach((f) => f(dt));
 }

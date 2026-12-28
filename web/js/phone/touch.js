@@ -27,10 +27,10 @@ export function touchMode(L) {
 /** Builds the touch surface element. fire(ev) sends a gesture to the TV; press(id, down) presses a layout button. */
 export function touchSurface(mode, motion, fire, press, opt = {}) {
   const T = motion.touch = { px: motion.touch ? motion.touch.px : 0, py: motion.touch ? motion.touch.py : 0, steer: 0, lean: 0, roll: null, rot: 0 };
-  if (mode === 'lanes') T.roll = 0;
+  if (mode === 'lanes') { T.roll = 0; T.px = 0; }
   const label = {
     pad: 'Drag to aim', slash: 'Swipe to slice', draw: 'Touch to draw', steer: 'Slide to steer', fly: 'Push to fly',
-    lanes: 'Swipe to move · tap to strike', throw: 'Drag to aim · flick up to throw', punch: 'Tap to punch',
+    lanes: 'Swipe to move, jump, slide · tap to strike', throw: 'Drag to aim · flick up to throw', punch: 'Tap = jab · swipe = hook or uppercut',
   }[mode] || '';
   const knob = h('i.tk-knob'), base = h('i.tk-base');
   const el = h('div.tpad.tp-' + mode, base, knob, h('span.tp-label', opt.label || label));
@@ -56,9 +56,10 @@ export function touchSurface(mode, motion, fire, press, opt = {}) {
     return true;
   };
 
+  let rest = [0, 0];
   el.addEventListener('pointerdown', (e) => {
     if (id != null) return; e.preventDefault(); el.setPointerCapture(e.pointerId);
-    id = e.pointerId; x0 = lx = e.clientX; y0 = ly = e.clientY; t0 = now(); hist = [[x0, y0, t0]];
+    id = e.pointerId; x0 = lx = e.clientX; y0 = ly = e.clientY; t0 = now(); hist = [[x0, y0, t0]]; rest = [T.px, T.py];
     if (mode === 'slash' || mode === 'draw') absolute(x0, y0);
     if (mode === 'draw' && opt.drawBtn) press(opt.drawBtn, true);
     if (mode === 'steer' || mode === 'fly') showStick(true, x0, y0);
@@ -73,6 +74,7 @@ export function touchSurface(mode, motion, fire, press, opt = {}) {
     if (mode === 'pad' || mode === 'throw') {
       // relative with pointer acceleration: slow = precise, fast = covers the whole TV
       const g = (2.2 / r.width) * (opt.sens || 1) * clamp(.55 + sp / 1400, .55, 2.1);
+      if (mode === 'throw' && -vy / Math.max(200, r.height) < .7) rest = [T.px, T.py]; // where the aim was before the flick began
       T.px = clamp(T.px + dx * g, -1.1, 1.1); T.py = clamp(T.py - dy * g * 1.25, -1.1, 1.1);
       if (mode === 'pad') { T.rot = sp * .5; swingFrom(vx, vy); }
     } else if (mode === 'slash' || mode === 'draw') {
@@ -98,24 +100,25 @@ export function touchSurface(mode, motion, fire, press, opt = {}) {
     el.classList.remove('held');
     if (mode === 'pad') { if (tap && opt.tapBtn) { press(opt.tapBtn, true); setTimeout(() => press(opt.tapBtn, false), 70); } }
     if (mode === 'lanes') {
-      if (tap) fire({ e: 'swing', dx: 0, dy: .3, spd: 700 });
-      else if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 30) { lane = clamp(lane + Math.sign(dx), -1, 1); T.roll = lane * .62; fire({ e: 'lane', d: Math.sign(dx) }); }
-      else if (dy < -30) { fire({ e: 'jump' }); fire({ e: 'flick', dir: 'up', g: 1.8 }); }
+      if (tap) fire({ e: 'flick', dir: 'fwd', g: 2 });
+      else if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 30) { lane = clamp(lane + Math.sign(dx), -1, 1); T.px = lane * .7; T.roll = lane * .62; fire({ e: 'lane', d: Math.sign(dx) }); }
+      else if (dy < -30) { fire({ e: 'flick', dir: 'up', g: 1.8 }); }
       else if (dy > 30) fire({ e: 'flick', dir: 'down', g: 1.6 });
     }
     if (mode === 'throw') {
       const up = -vy / Math.max(200, r.height);   // screen-heights per second, upward
       if (up > 1.2 && dy < -25) {
         const g = clamp(1.1 + (up - 1.2) * .55, 1.1, 4);
-        fire({ e: 'flick', dir: 'fwd', g: +g.toFixed(2) });
-        fire({ e: 'swing', dx: +(vx / Math.max(1, Math.hypot(vx, vy)) * .3).toFixed(3), dy: .5, spd: Math.round(300 + g * 220) });
+        [T.px, T.py] = rest; // throwing must not move the aim
+        fire({ e: 'flick', dir: 'fwd', g: +g.toFixed(2), ax: T.px, ay: T.py });
+        fire({ e: 'swing', dx: +(vx / Math.max(1, Math.hypot(vx, vy)) * .3).toFixed(3), dy: .5, ax: T.px, ay: T.py, touch: 1, spd: Math.round(300 + g * 220) });
       }
       if (opt.aimBtn) setTimeout(() => press(opt.aimBtn, false), 30);
     }
     if (mode === 'punch') {
       const sp = Math.hypot(vx, vy) / Math.max(200, r.height);
       const g = tap ? clamp(2.8 - dt / 160, 1.4, 2.8) : clamp(1.6 + sp * .6, 1.6, 5.8);   // a fast upward swipe can ring the bell
-      fire({ e: 'flick', dir: !tap && dy < -40 ? 'up' : 'fwd', g: +g.toFixed(2) });
+      fire({ e: 'flick', dir: tap ? 'fwd' : Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : 'up', g: +g.toFixed(2) });
     }
     hist = [];
   };

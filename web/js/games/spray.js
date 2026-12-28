@@ -1,139 +1,68 @@
-/* Spray Wars: hold SPRAY and point at the wall. The can empties; shake the phone to refill it.
-   Turf: most wall in your colour after 60 s (paint over rivals to take their turf).
-   Stencil: fill the shapes; paint outside the lines costs points. */
-import { C, W, H, uiText, drawMark, roundRect } from '../tv/fx2d.js';
+/* Spray Wars: hold SPRAY and point at the wall. Real cans follow your phones, paint runs, cans run dry: shake to refill.
+   Turf: most wall wins; a gold zone opens in the middle of the round and the last ten seconds use fat nozzles.
+   Stencil: fill the shapes, stay inside the lines.  Team Turf: two teams, two colours. */
+import { THREE, glowSprite, textTexture } from '../tv/stage3d.js';
+import { V, mat, mesh, still, canvasTex, finish, weather } from '../tv/kit.js';
 import { clamp, rand, pick } from '../core/util.js';
 
-const GW = 192, GH = 108, CELL = 10; // coverage grid
-const WALL = { x: 0, y: 0, w: W, h: H };
+const GW = 192, GH = 108, PW = 768, PH = 432;
 
 export default async function create(ctx) {
-  const cv = ctx.canvas2d(), ps = ctx.players, A = ctx.audio, D = ctx.D, stencil = ctx.mode === 'stencil';
-  const S = new Map(ps.map((p) => [p, { tank: 1, spraying: false, cells: 0, inside: 0, outside: 0, refillMsg: 0, lastX: 0, lastY: 0 }]));
-  ctx.hud.players(ps, { digits: 3, label: stencil ? 'points' : 'percent' });
-  ctx.layout(null, { kind: 'buttons', hint: 'Point at the wall. Hold SPRAY. Shake to refill.', buttons: [{ id: 'spray', label: 'SPRAY', sub: 'hold' }], meter: { label: 'Paint 100%', value: 1, ink: '#12a150' }, touch: { mode: 'pad', extra: [{ e: 'shake', label: 'Refill' }], hint: 'Drag the pad to aim · hold SPRAY · tap REFILL when empty' } });
-  const pickups = []; let pickT = 6, final10 = false;
+  const ps = ctx.players, A = ctx.audio, D = ctx.D, stencil = ctx.mode === 'stencil', team = ctx.mode === 'team', place = ctx.place;
+  const st = ctx.stage3d({ fov: 40, bg: [0x141824, 0x1a2030, 0x26324a][place], fogFar: 0, hdr: 'night', shadows: 10 }), { scene, camera } = st; camera.position.set(0, 0, 13.4); camera.lookAt(0, 0, 0); st.sun.position.set(-7, 9, 12); st.sun.intensity = 2.2; const HH = 13.4 * Math.tan(20 * Math.PI / 180), HW = HH * 16 / 9;
+  const owners = team ? ctx.teams.map((t) => ({ hex: t.hex, name: t.name })) : ps.map((p) => ({ hex: p.color.hex, name: p.name })), own = (p) => (team ? (ctx.team === 'teams' ? ctx.teamOf(p) : ps.indexOf(p) % 2) : ps.indexOf(p)), cells = owners.map(() => 0), inside = owners.map(() => 0), outside = owners.map(() => 0);
+  /* ---------- the wall and the paint on it ---------- */
+  const wall = wallTex(place), pc = document.createElement('canvas'); pc.width = PW; pc.height = PH; const pg = pc.getContext('2d'), pt = new THREE.CanvasTexture(pc); pt.colorSpace = THREE.SRGBColorSpace; pt.generateMipmaps = false; pt.minFilter = THREE.LinearFilter;
+  const base = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2.02, HH * 2.02), new THREE.MeshStandardMaterial({ map: wall.map, bumpMap: wall.bump, bumpScale: 4, roughness: [.93, .42, .9][place], metalness: place === 1 ? .55 : 0 })); base.receiveShadow = true; still(base); scene.add(base);
+  const paint = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2, HH * 2), new THREE.MeshStandardMaterial({ map: pt, transparent: true, roughness: .34, bumpMap: wall.bump, bumpScale: 2, depthWrite: false })); paint.position.z = .01; paint.receiveShadow = true; paint.renderOrder = 1; still(paint); scene.add(paint); const lamp = new THREE.PointLight(0xffd7a0, 60, 26, 1.6); lamp.position.set(-3, 5.4, 5); lamp.intensity = 90; scene.add(lamp); const wx = place === 2 ? weather(st, 'dust', 60, 14) : null;
+  const owner = new Int8Array(GW * GH).fill(-1), mask = new Uint8Array(GW * GH); let inTotal = 0, line = null; if (stencil) buildStencil();
 
-  const owner = new Int8Array(GW * GH).fill(-1);
-  const mask = new Uint8Array(GW * GH); // stencil: 1 = inside
-  const paint = document.createElement('canvas'); paint.width = GW * 5; paint.height = GH * 5; const pg = paint.getContext('2d');
-  const wall = document.createElement('canvas'); wall.width = W; wall.height = H; paintWall(wall.getContext('2d'));
-  let stencilImg = null;
-  if (stencil) { stencilImg = document.createElement('canvas'); stencilImg.width = W; stencilImg.height = H; buildStencil(stencilImg.getContext('2d')); }
-  let time = Math.round((stencil ? 50 : 60) / Math.sqrt(D)), started = false, over = false, spLoop = null;
-  let insideTotal = 0; for (let i = 0; i < mask.length; i++) insideTotal += mask[i];
+  const S = new Map(ps.map((p) => { const g = new THREE.Group(), hex = owners[own(p)].hex, m = new THREE.MeshPhysicalMaterial({ color: hex, roughness: .28, clearcoat: 1, metalness: .2 }), metal = mat(0xd5dbe4, .22, 1); mesh(new THREE.CylinderGeometry(.27, .27, 1.05, 28), m, 0, 0, 0, g); mesh(new THREE.CylinderGeometry(.272, .272, .3, 28), team ? finish(p) : mat(0xf2f0ea, .5), 0, .05, 0, g, false); mesh(new THREE.TorusGeometry(.262, .025, 8, 28), metal, 0, .53, 0, g, false).rotation.x = Math.PI / 2; mesh(new THREE.TorusGeometry(.262, .025, 8, 28), metal, 0, -.53, 0, g, false).rotation.x = Math.PI / 2; mesh(new THREE.SphereGeometry(.25, 22, 12, 0, 6.3, 0, 1.57), metal, 0, .54, 0, g, false).scale.y = .55; mesh(new THREE.CylinderGeometry(.085, .1, .2, 16), mat(0xf4f4f4, .4), 0, .76, 0, g, false); mesh(new THREE.BoxGeometry(.05, .05, .06), mat(0x222222), 0, .79, -.09, g, false); scene.add(g); return [p, { g, hex, tank: 1, on: false, wide: 0, x: .5, y: .5, lx: .5, ly: .5, refills: 0, burst: 0, t: 0, was: false, cells: 0, shake: 0 }]; }));
+  ctx.hud.players(ps, { digits: 3, label: stencil ? 'points' : 'percent' }); ctx.layout(null, { kind: 'buttons', hint: 'Point at the wall and hold SPRAY', buttons: [{ id: 'spray', label: 'SPRAY', sub: 'hold' }], meter: { label: 'Paint 100%', value: 1 }, touch: { mode: 'pad', extra: [{ e: 'shake', label: 'Refill' }], hint: 'Drag the pad to aim · hold SPRAY · tap REFILL when empty' } });
+  const picks = [], drips = [], total = Math.round((stencil ? 50 : 60) / Math.sqrt(D)); let time = total, live = false, over = false, loop = null, pickT = 6, last10 = false, zone = null, zoned = false, dirty = true, odd = false;
+  (async () => { ctx.hud.banner({ turf: 'Turf War', stencil: 'Stencil', team: 'Team Turf' }[ctx.mode], { sub: stencil ? 'Fill the shapes. Stay inside the lines.' : team ? 'Orange against blue. Cover the wall.' : 'Cover the most wall in your colour', ms: 2200 }); if (team) for (const p of ps) ctx.tell(p, `You paint for the ${owners[own(p)].name}`, 'on', 3000); await ctx.wait(2.4); await ctx.hud.countdown(3); live = true; A.music.play('action'); loop = A.loop('spray'); })();
 
-  (async () => {
-    ctx.hud.banner(stencil ? 'Stencil' : 'Turf War', { sub: stencil ? 'Fill the shapes. Stay inside the lines.' : 'Cover the most wall in your colour', ms: 2200 });
-    await ctx.wait(2.4); await ctx.hud.countdown(3); started = true; A.music.play('action'); spLoop = A.loop('spray');
-  })();
-
-  function stamp(p, x, y, big = 0) {
-    const s = S.get(p);
-    const r = big || (s.wide > 0 ? 10 : 6.2); const cx = x / CELL, cy = y / CELL;
-    for (let gy = Math.floor(cy - r); gy <= Math.ceil(cy + r); gy++) for (let gx = Math.floor(cx - r); gx <= Math.ceil(cx + r); gx++) {
-      if (gx < 0 || gy < 0 || gx >= GW || gy >= GH) continue;
-      const d = Math.hypot(gx + .5 - cx, gy + .5 - cy); if (d > r || (d > r * .7 && Math.random() < .5)) continue;
-      const i = gy * GW + gx, prev = owner[i]; if (prev === p.slot) continue;
-      if (prev >= 0) { const q = ps.find((o) => o.slot === prev); if (q) { const qs = S.get(q); qs.cells--; if (mask[i]) qs.inside--; else qs.outside--; } }
-      owner[i] = p.slot; s.cells++; if (mask[i]) s.inside++; else s.outside++;
-    }
-    // soft paint on the low-res paint layer + speckles
-    const k = 5 / CELL, px = x * k, py = y * k;
-    pg.fillStyle = p.color.hex; pg.globalAlpha = .9; pg.beginPath(); pg.arc(px, py, r * 5 * .78, 0, Math.PI * 2); pg.fill();
-    pg.globalAlpha = .7; for (let i = 0; i < 6; i++) { const a = rand(0, 6.3), d = rand(r * 4, r * 6.5); pg.beginPath(); pg.arc(px + Math.cos(a) * d, py + Math.sin(a) * d, rand(1, 3.2), 0, Math.PI * 2); pg.fill(); }
-    if (Math.random() < .04) { pg.globalAlpha = .85; pg.fillRect(px - 2, py, 4, rand(20, 60)); } // a drip
-    pg.globalAlpha = 1;
+  function stamp(p, x, y, big = 0) { // x,y in 0..1
+    const s = S.get(p), o = own(p), r = big || ((s.wide > 0 || last10 && !stencil) ? 10 : 6.4) * (.75 + .25 * ctx.ease(p)), cx = x * GW, cy = y * GH; for (let gy = Math.max(0, Math.floor(cy - r)); gy <= Math.min(GH - 1, cy + r); gy++) for (let gx = Math.max(0, Math.floor(cx - r)); gx <= Math.min(GW - 1, cx + r); gx++) { const d = Math.hypot(gx + .5 - cx, gy + .5 - cy); if (d > r || (d > r * .75 && Math.random() < .5)) continue; const i = gy * GW + gx, q = owner[i]; if (q === o) continue; if (q >= 0) { cells[q]--; mask[i] ? inside[q]-- : outside[q]--; } owner[i] = o; cells[o]++; s.cells++; mask[i] ? inside[o]++ : outside[o]++; }
+    const k = PW / GW, X = x * PW, Y = y * PH, R = r * k; dirty = true; pg.globalAlpha = big ? .95 : .55; const q = pg.createRadialGradient(X, Y, R * .3, X, Y, R); q.addColorStop(0, s.hex); q.addColorStop(.72, s.hex); q.addColorStop(1, s.hex + '00'); pg.fillStyle = q; pg.beginPath(); pg.arc(X, Y, R, 0, 7); pg.fill(); pg.fillStyle = s.hex; pg.globalAlpha = .6; for (let i = 0; i < 4; i++) { const a = rand(0, 6.3), d = R * rand(.8, 1.35); pg.beginPath(); pg.arc(X + Math.cos(a) * d, Y + Math.sin(a) * d, rand(.4, 1.6), 0, 7); pg.fill(); } pg.globalAlpha = 1; if (Math.random() < (big ? .9 : .035) && drips.length < 60) drips.push({ x: X + rand(-.4, .4) * R, y: Y + R * rand(.2, .6), v: rand(18, 50), w: rand(1.4, 3.2), len: rand(26, 110), hex: s.hex });
   }
-
-  function score(p) { const s = S.get(p); return stencil ? Math.max(0, Math.round(s.inside * 1000 / Math.max(1, insideTotal) - s.outside * 1000 / (GW * GH) * 2.2)) : Math.round(s.cells * 100 / (GW * GH)); }
-
-  function end() {
-    if (over) return; over = true; spLoop && spLoop.stop(); A.music.stop(.8); ctx.hud.timer(null);
-    ctx.hud.banner('Cans down!', { ms: 1400 });
-    const ranking = ps.map((p) => { const sc = score(p); const s = S.get(p); return { p, score: sc, line: stencil ? `${Math.round(s.inside * 100 / Math.max(1, insideTotal))}% of the stencil · ${Math.round(s.outside * 100 / (GW * GH))}% outside` : `${sc}% of the wall`, best: ctx.best(p, sc) }; }).sort((a, b) => b.score - a.score);
-    ctx.finish({ ranking });
+  const pct = (o) => (stencil ? Math.max(0, Math.round(inside[o] * 1000 / Math.max(1, inTotal) - outside[o] * 2200 / (GW * GH))) : Math.round(cells[o] * 100 / (GW * GH)));
+  function end() { if (over) return; over = true; loop && loop.stop(); A.music.stop(.8); ctx.hud.timer(null); ctx.hud.banner('Cans down!', { ms: 1300 }); A.sfx('whistle'); for (const s of S.values()) s.on = false; const best = Math.max(...owners.map((_, i) => pct(i))); ctx.finish({ title: team ? (pct(0) === pct(1) ? 'A draw!' : `${owners[pct(0) > pct(1) ? 0 : 1].name} wins`) : null, ranking: ps.map((p) => { const o = own(p), v = pct(o), s = S.get(p); return { p, score: v, line: stencil ? `${Math.round(inside[o] * 100 / Math.max(1, inTotal))}% of the shapes · ${Math.round(outside[o] * 100 / (GW * GH))}% outside` : team ? `${owners[o].name}${v === best ? ' won' : ''} · you covered ${Math.round(s.cells * 100 / (GW * GH))}%` : `${v}% of the wall · ${s.refills} refills`, best: !team && ctx.best(p, v) }; }).sort((a, b) => b.score - a.score) }); }
+  function buildStencil() {
+    const sh = [(c) => { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 112 : 255; c.lineTo(430 + Math.cos(a) * r, 590 + Math.sin(a) * r); } c.closePath(); }, (c) => { c.beginPath(); c.moveTo(960, 850); c.bezierCurveTo(690, 670, 750, 350, 960, 480); c.bezierCurveTo(1170, 350, 1230, 670, 960, 850); c.closePath(); }, (c) => { c.beginPath(); c.moveTo(1520, 320); c.lineTo(1390, 620); c.lineTo(1490, 620); c.lineTo(1430, 870); c.lineTo(1660, 530); c.lineTo(1545, 530); c.lineTo(1625, 320); c.closePath(); }], m = document.createElement('canvas'); m.width = GW; m.height = GH; const g = m.getContext('2d'); g.scale(GW / 1920, GH / 1080); g.fillStyle = '#fff'; for (const s of sh) { s(g); g.fill(); } const d = g.getImageData(0, 0, GW, GH).data; for (let i = 0; i < GW * GH; i++) { mask[i] = d[i * 4] > 128 ? 1 : 0; inTotal += mask[i]; }
+    line = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2, HH * 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false, map: canvasTex(1920, 1080, (c) => { c.lineJoin = 'round'; for (const s of sh) { s(c); c.fillStyle = 'rgba(255,255,255,.10)'; c.fill(); c.lineWidth = 9; c.strokeStyle = '#fff'; c.stroke(); } }) })); line.position.z = .02; line.renderOrder = 2; still(line); scene.add(line);
   }
-
-  function paintWall(g) {
-    g.fillStyle = '#3a3f6e'; g.fillRect(0, 0, W, H);
-    const bw = 120, bh = 54;
-    for (let row = 0; row * bh < H; row++) for (let col = -1; col * bw < W; col++) {
-      const x = col * bw + (row % 2 ? bw / 2 : 0), y = row * bh;
-      g.fillStyle = ['#464b80', '#4d5288', '#41467a'][(row * 7 + col * 3) % 3]; g.fillRect(x + 3, y + 3, bw - 6, bh - 6);
-    }
-    g.fillStyle = 'rgba(0,0,0,.25)'; for (let i = 0; i < 400; i++) g.fillRect(rand(0, W), rand(0, H), 2, 2);
-  }
-  function buildStencil(g) {
-    // three shapes, each rasterised into the mask and drawn as a dashed outline
-    const shapes = [
-      (c) => { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 110 : 250; c.lineTo(430 + Math.cos(a) * r, 560 + Math.sin(a) * r); } c.closePath(); },
-      (c) => { c.beginPath(); c.moveTo(960, 820); c.bezierCurveTo(700, 640, 760, 330, 960, 450); c.bezierCurveTo(1160, 330, 1220, 640, 960, 820); c.closePath(); },
-      (c) => { c.beginPath(); c.moveTo(1500, 300); c.lineTo(1380, 590); c.lineTo(1480, 590); c.lineTo(1420, 840); c.lineTo(1640, 500); c.lineTo(1530, 500); c.lineTo(1610, 300); c.closePath(); },
-    ];
-    const m = document.createElement('canvas'); m.width = GW; m.height = GH; const mg = m.getContext('2d'); mg.scale(GW / W, GH / H); mg.fillStyle = '#fff';
-    for (const sh of shapes) { sh(mg); mg.fill(); }
-    const d = mg.getImageData(0, 0, GW, GH).data; for (let i = 0; i < GW * GH; i++) mask[i] = d[i * 4] > 128 ? 1 : 0;
-    g.setLineDash([22, 16]); g.lineWidth = 10; g.strokeStyle = C.paper; g.lineJoin = 'round';
-    for (const sh of shapes) { sh(g); g.fillStyle = 'rgba(244,233,212,.08)'; g.fill(); g.stroke(); }
-    g.setLineDash([]);
-  }
+  function badge(text, color) { const g = new THREE.Group(); mesh(new THREE.SphereGeometry(.5, 26, 18), new THREE.MeshPhysicalMaterial({ color, roughness: .15, clearcoat: 1, emissive: color, emissiveIntensity: .35 }), 0, 0, 0, g); g.add(glowSprite(color, 2.6, .55)); const t = textTexture(text, { size: 90, color: '#ffffff' }), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false })); s.scale.set(.46 * t.userData.w / t.userData.h, .46, 1); s.renderOrder = 6; g.add(s); scene.add(g); return g; }
+  function startZone() { zoned = true; const g = new THREE.Mesh(new THREE.RingGeometry(1.42, 1.56, 60), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, toneMapped: false })); zone = { x: rand(.25, .75), y: rand(.4, .68), t: 9, g }; g.position.set((zone.x - .5) * HW * 2, (.5 - zone.y) * HH * 2, .05); scene.add(g); ctx.hud.banner('Gold zone', { sub: 'Own the ring when it closes: a huge splash', ms: 1500 }); ctx.tell(null, 'Paint inside the gold ring!', 'now', 2500); A.sfx('bell'); }
+  function endZone() { const z = zone; zone = null; scene.remove(z.g); const n = owners.map(() => 0), cx = z.x * GW, cy = z.y * GH, R = 1.5 / HH / 2 * GH; for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) if (Math.hypot(x - cx, y - cy) < R) { const o = owner[y * GW + x]; if (o >= 0) n[o]++; } const b = Math.max(...n); if (!b) return; const o = n.indexOf(b), w = ps.filter((p) => own(p) === o); for (let i = 0; i < 16; i++) stamp(w[0], clamp(z.x + rand(-.17, .17), 0, 1), clamp(z.y + rand(-.22, .22), 0, 1), rand(9, 17)); const v = V((z.x - .5) * HW * 2, (.5 - z.y) * HH * 2, .4); st.particles.burst(v, { n: 130, colors: [new THREE.Color(owners[o].hex).getHex(), 0xffffff], speed: 9, life: .9, gravity: -10 }); st.shake(.35); A.sfx('squish'); A.sfx('boom', { vol: .5 }); for (const p of w) ctx.buzz(p, 'big'); ctx.pop(z.x, z.y, `${owners[o].name}!`, { size: 1.4, color: owners[o].hex }); }
 
   return {
     update(dt) {
-      const g = cv.begin(dt);
-      g.drawImage(wall, 0, 0); g.drawImage(paint, 0, 0, W, H); if (stencilImg) g.drawImage(stencilImg, 0, 0);
-      let anySpray = 0;
-      if (started && !over) {
-        time -= dt; ctx.hud.timer(time); if (time <= 0) end();
-        if (!final10 && time < 10) { final10 = true; ctx.hud.banner('Final 10 seconds!', { ms: 1200 }); A.sfx('tick'); }
-        pickT -= dt; if (pickT <= 0 && pickups.length < 2) { pickups.push({ kind: Math.random() < .55 ? 'bomb' : 'wide', x: rand(200, W - 200), y: rand(170, H - 180), t: 0 }); pickT = rand(6, 9); }
-        for (const p of ps) {
-          const s = S.get(p); const [ux, uy] = p.m.screen(); const x = ux * W, y = uy * H;
-          // refill from shaking (continuous energy, so it feels like a real can)
-          if (p.m.en > 5.5 && s.tank < 1) { s.tank = Math.min(1, s.tank + dt * (p.m.en / 18)); }
-          const wants = s.spraying && p.connected;
-          if (wants && s.tank > 0) {
-            const steps = Math.max(1, Math.ceil(Math.hypot(x - s.lastX, y - s.lastY) / 18));
-            for (let k = 1; k <= steps; k++) stamp(p, s.lastX + (x - s.lastX) * k / steps, s.lastY + (y - s.lastY) * k / steps);
-            s.tank = Math.max(0, s.tank - dt * .26 * D); anySpray++;
-            if (s.tank === 0) { A.sfx('miss', { pitch: 1.5, vol: .5 }); ctx.buzz(p, [40, 40, 40]); s.refillMsg = 2; }
-          }
-          if (wants && s.tank > 0) for (let i = pickups.length - 1; i >= 0; i--) {
-            const pk = pickups[i]; if (Math.hypot(pk.x - x, pk.y - y) > 70) continue;
-            pickups.splice(i, 1); ctx.buzz(p, [30, 30, 60]); A.sfx('power');
-            if (pk.kind === 'bomb') { for (let k = 0; k < 7; k++) stamp(p, pk.x + rand(-140, 140), pk.y + rand(-110, 110), 9); stamp(p, pk.x, pk.y, 16); A.sfx('boom', { vol: .5 }); cv.shake(10); cv.pop(pk.x, pk.y - 80, 'PAINT BOMB!', { color: p.color.hex, shadow: null, size: 60 }); }
-            else { s.wide = 6; cv.pop(pk.x, pk.y - 80, 'WIDE NOZZLE', { color: p.color.hex, shadow: null, size: 56 }); }
-            cv.particles.burst(pk.x, pk.y, { n: 30, colors: [p.color.hex, '#fff'], speed: 600 });
-          }
-          if (s.wide > 0) s.wide -= dt;
-          s.lastX = x; s.lastY = y;
-          s.refillMsg = Math.max(0, s.refillMsg - dt);
-          ctx.hud.score(p, score(p));
-          if ((s._t = (s._t || 0) + dt) > .15) { s._t = 0; ctx.set(p, { meter: { value: s.tank, label: s.tank < .02 ? 'Empty: shake to refill!' : `Paint ${Math.round(s.tank * 100)}%` } }); }
-        }
-      }
-      spLoop && spLoop.set({ vol: anySpray ? .14 + anySpray * .04 : 0 });
-      for (const pk of pickups) {
-        pk.t += dt; const pulse = 1 + Math.sin(pk.t * 5) * .08, col = pk.kind === 'bomb' ? '#ff5a4e' : '#4cc9ff';
-        g.save(); g.shadowColor = col; g.shadowBlur = 30; g.fillStyle = 'rgba(10,14,26,.75)'; g.beginPath(); g.arc(pk.x, pk.y, 46 * pulse, 0, 7); g.fill();
-        g.lineWidth = 5; g.strokeStyle = col; g.stroke(); g.restore();
-        uiText(g, pk.kind === 'bomb' ? 'BOMB' : 'WIDE', pk.x, pk.y + 2, { size: 26, color: col });
+      wx && wx.tick(dt); let any = 0; if (live && !over) {
+        time -= dt; ctx.hud.timer(time); ctx.heat(1 - time / total); if (time <= 0) end(); if (!last10 && time < 10) { last10 = true; ctx.tell(null, stencil ? 'Last 10 seconds' : 'Fat nozzles! Go wild', 'now', 1600); ctx.pop(.5, .3, stencil ? 'Last 10 seconds' : 'Fat nozzles!', { size: 1.4 }); A.sfx('power'); } if (!stencil && !zoned && time < total * .55) startZone(); if (zone) { zone.t -= dt; zone.g.scale.setScalar(1 + Math.sin(ctx.time * 6) * .03); zone.g.material.opacity = zone.t < 3 ? .5 + .5 * Math.sin(ctx.time * 16) : .95; if (zone.t <= 0) endZone(); }
+        pickT -= dt; if (pickT <= 0 && picks.length < 2 && !stencil) { const k = pick(['bomb', 'wide']), g = badge(k === 'bomb' ? 'SPLASH' : 'WIDE', k === 'bomb' ? 0xff5a4e : 0x33b8ff); g.position.set(rand(-.75, .75) * HW, rand(-.6, .4) * HH, .7); picks.push({ k, g, t: 11 }); pickT = rand(6, 9); }
       }
       for (const p of ps) {
-        if (!p.connected) continue; const s = S.get(p); const [ux, uy] = p.m.screen(); const x = ux * W, y = uy * H;
-        drawMark(g, p.color, x, y, 20, { ring: true });
-        // can gauge beside the mark
-        roundRect(g, x + 44, y - 34, 16, 68, 4); g.fillStyle = C.ink; g.fill(); g.fillStyle = s.tank > .25 ? p.color.hex : C.red; g.fillRect(x + 47, y + 31 - 62 * s.tank, 10, 62 * s.tank);
-        if (s.tank < .02) uiText(g, 'Shake to refill!', x, y + 70, { size: 36, color: C.paper });
+        const s = S.get(p), shaking = p.m.en > 5.5 && !s.on; let [ux, uy] = p.m.screen(false); ux = clamp(ux, .005, .995); uy = clamp(uy, .005, .995); s.wide = Math.max(0, s.wide - dt); s.shake = Math.max(0, s.shake - dt * 3); if (shaking) { if (s.tank < 1) { s.tank = Math.min(1, s.tank + dt * p.m.en / 15); if (s.tank >= 1) full(p, s); } s.shake = 1; } else if (s.shake < .5) { const k = Math.min(1, dt * 30); s.x += (ux - s.x) * k; s.y += (uy - s.y) * k; }
+        const go = live && !over && s.on && s.tank > 0 && p.connected; if (go) { const n = s.was ? Math.max(1, Math.ceil(Math.hypot((s.x - s.lx) * 1920, (s.y - s.ly) * 1080) / 18)) : 1; for (let k = 1; k <= n; k++) stamp(p, s.lx + (s.x - s.lx) * k / n, s.ly + (s.y - s.ly) * k / n); s.tank = Math.max(0, s.tank - dt * .2 * D); any++; if (!s.tank) { A.sfx('miss', { pitch: 1.5, vol: .5 }); ctx.buzz(p, 'bad'); ctx.tell(p, 'Empty! Let go and shake the phone', 'now', 2200); }
+          const w = V((s.x - .5) * HW * 2, (.5 - s.y) * HH * 2, .25); if (Math.random() < .7) st.particles.burst(w, { n: 1, colors: [new THREE.Color(s.hex).getHex()], speed: 1.6, life: .5, gravity: -2 }); for (let i = picks.length - 1; i >= 0; i--) { const q = picks[i]; if (Math.hypot(q.g.position.x - w.x, q.g.position.y - w.y) > .8) continue; scene.remove(q.g); picks.splice(i, 1); A.sfx('power'); ctx.buzz(p, 'big'); if (q.k === 'wide') { s.wide = 7; ctx.pop(s.x, s.y - .08, 'Wide nozzle'); } else { for (let k = 0; k < 9; k++) stamp(p, clamp(s.x + rand(-.09, .09), 0, 1), clamp(s.y + rand(-.13, .13), 0, 1), rand(7, 13)); st.particles.burst(w, { n: 80, colors: [new THREE.Color(s.hex).getHex()], speed: 8, gravity: -9 }); A.sfx('squish'); st.shake(.25); ctx.pop(s.x, s.y - .08, 'Splash!'); } } }
+        s.was = go; s.lx = s.x; s.ly = s.y; const wx2 = (s.x - .5) * HW * 2, wy = (.5 - s.y) * HH * 2, sh = s.shake > 0 ? Math.sin(ctx.time * 60) * .14 * s.shake : 0; s.g.visible = p.connected; s.g.position.set(wx2 * .9 + .45, wy * .9 - 1 + sh, 1.9); s.g.rotation.set(.25, -.25, -.16 + sh * .8); ctx.hud.score(p, pct(own(p))); ctx.cursor(p, s.x, s.y, { size: s.wide > 0 || (last10 && !stencil) ? 1.5 : 1, ring: true, hot: go, dim: s.tank <= 0, label: s.tank < .03 ? 'Shake' : null }); if ((s.t += dt) > .12) { s.t = 0; ctx.set(p, { meter: { value: s.tank, label: s.tank < .03 ? 'Shake to refill' : `Paint ${Math.round(s.tank * 100)}%` } }); }
       }
-      // live share bar (turf)
-      if (!stencil) { let x0 = 0; const total = GW * GH; for (const p of ps) { const w = S.get(p).cells / total * W; g.fillStyle = p.color.hex; g.fillRect(x0, H - 16, w, 16); x0 += w; } g.fillStyle = C.ink; g.fillRect(0, H - 20, W, 4); }
-      cv.end(dt);
+      loop && !over && loop.set({ vol: any ? .14 + any * .04 : 0 });
+      for (let i = drips.length - 1; i >= 0; i--) { const d = drips[i], v = d.v * dt * Math.min(1, d.len / 30); pg.fillStyle = d.hex; pg.globalAlpha = .9; pg.fillRect(d.x - d.w / 2, d.y, d.w, v + 1); pg.beginPath(); pg.arc(d.x, d.y + v, d.w * .75, 0, 7); pg.fill(); pg.globalAlpha = 1; d.y += v; d.len -= v; dirty = true; if (d.len <= 1) drips.splice(i, 1); }
+      for (let i = picks.length - 1; i >= 0; i--) { const q = picks[i]; q.t -= dt; q.g.position.y += Math.sin(ctx.time * 3 + i) * dt * .2; q.g.scale.setScalar(Math.min(1, q.t) * (1 + Math.sin(ctx.time * 5) * .05)); if (q.t <= 0) { scene.remove(q.g); picks.splice(i, 1); } }
+      if (dirty && (odd = !odd)) { pt.needsUpdate = true; dirty = false; } st.render(dt);
     },
-    onButton(p, id, down) { if (id === 'spray') { const s = S.get(p); s.spraying = down; const [ux, uy] = p.m.screen(); s.lastX = ux * W; s.lastY = uy * H; } },
-    onEvent(p, ev) { if (ev.e === 'shake') { const s = S.get(p); if (s.tank < 1) { s.tank = Math.min(1, s.tank + .34); A.sfx('whoosh', { pitch: .7 }); A.sfx('pop', { pitch: .6 }); } } },
-    destroy() { spLoop && spLoop.stop(); },
+    onButton(p, id, down) { if (id === 'spray') { const s = S.get(p); s.on = down; if (down) { ctx.buzz(p, 'tap'); if (s.tank <= .02) ctx.tell(p, 'Shake the phone to refill', 'now', 1500); } } },
+    onEvent(p, ev) { if (ev.e === 'shake') { const s = S.get(p); if (s.tank < 1) { const was = s.tank; s.tank = Math.min(1, s.tank + .45); s.shake = 1; A.sfx('whoosh', { pitch: .7 }); A.sfx('pop', { pitch: .6 }); if (s.tank >= 1) full(p, s, was); } } },
+    destroy() { loop && loop.stop(); },
   };
-  void pick; void clamp; void WALL;
+  function full(p, s) { s.refills++; ctx.buzz(p, 'ready'); ctx.tell(p, 'Full. Spray!', 'good', 1000); A.sfx('select'); }
+}
+function wallTex(place) {
+  const W = 1536, H = 864, a = document.createElement('canvas'), b = document.createElement('canvas'); a.width = b.width = W; a.height = b.height = H; const g = a.getContext('2d'), h = b.getContext('2d'); const T = (c, s) => { const t = new THREE.CanvasTexture(c); if (s) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }, spk = (n, o) => { for (let i = 0; i < n; i++) { g.globalAlpha = Math.random() * o; g.fillStyle = Math.random() < .55 ? '#000' : '#fff'; const s = rand(1, 3); g.fillRect(rand(0, W), rand(0, H), s, s); } g.globalAlpha = 1; };
+  if (place === 0) { g.fillStyle = '#8d8378'; g.fillRect(0, 0, W, H); h.fillStyle = '#555'; h.fillRect(0, 0, W, H); const bw = 96, bh = 36; for (let y = 0; y * bh < H; y++) for (let x = -1; x * bw < W; x++) { const X = x * bw + (y % 2) * bw / 2 + 2, Y = y * bh + 2, l = rand(24, 40); g.fillStyle = `hsl(${rand(10, 22)},${rand(26, 42)}%,${l}%)`; g.fillRect(X, Y, bw - 5, bh - 5); g.fillStyle = `rgba(255,220,190,${rand(0, .12)})`; g.fillRect(X, Y, bw - 5, 5); const v = 170 + rand(-30, 40) | 0; h.fillStyle = `rgb(${v},${v},${v})`; h.fillRect(X + 1, Y + 1, bw - 7, bh - 7); } spk(9000, .16); for (let i = 0; i < 9; i++) { const q = g.createRadialGradient(rand(0, W), rand(0, H), 10, rand(0, W), rand(0, H), 300); q.addColorStop(0, 'rgba(10,10,14,.22)'); q.addColorStop(1, 'rgba(10,10,14,0)'); g.fillStyle = q; g.fillRect(0, 0, W, H); } }
+  else if (place === 1) { const q = g.createLinearGradient(0, 0, 0, H); q.addColorStop(0, '#aab3bd'); q.addColorStop(.5, '#d6dce2'); q.addColorStop(1, '#8f99a4'); g.fillStyle = q; g.fillRect(0, 0, W, H); h.fillStyle = '#777'; h.fillRect(0, 0, W, H); for (let y = 0; y < H; y += 24) { h.fillStyle = '#bbb'; h.fillRect(0, y, W, 12); g.fillStyle = 'rgba(30,40,54,.16)'; g.fillRect(0, y + 12, W, 4); g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(0, y, W, 3); } g.fillStyle = '#1f5f8a'; g.fillRect(0, H * .72, W, 44); g.fillStyle = '#e0a02c'; g.fillRect(0, H * .72 + 50, W, 10); for (const x of [60, 420, 1060, 1420]) { g.fillStyle = '#39424d'; g.fillRect(x - 12, H * .22 - 12, 224, 194); const w = g.createLinearGradient(x, 0, x + 200, 200); w.addColorStop(0, '#0c141e'); w.addColorStop(.5, '#2c4258'); w.addColorStop(1, '#0c141e'); g.fillStyle = w; g.fillRect(x, H * .22, 200, 170); } for (const x of [690, 900]) { g.strokeStyle = '#4a535e'; g.lineWidth = 7; g.strokeRect(x - 40, H * .16, 130, H * .8); g.fillStyle = '#16212c'; g.fillRect(x - 15, H * .24, 80, 170); } for (let x = 18; x < W; x += 46) for (const y of [20, H - 24]) { g.fillStyle = '#5a6470'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); } spk(5000, .1); }
+  else { g.fillStyle = '#9a9a96'; g.fillRect(0, 0, W, H); h.fillStyle = '#999'; h.fillRect(0, 0, W, H); for (let i = 0; i < 700; i++) { g.globalAlpha = .05; g.fillStyle = pick(['#000', '#fff', '#5a5248']); g.beginPath(); g.ellipse(rand(0, W), rand(0, H), rand(20, 130), rand(10, 70), rand(0, 3), 0, 7); g.fill(); } g.globalAlpha = 1; for (let x = 0; x <= W; x += 384) { g.fillStyle = 'rgba(20,20,20,.4)'; g.fillRect(x - 2, 0, 5, H); h.fillStyle = '#222'; h.fillRect(x - 3, 0, 7, H); } for (const y of [288, 576]) { g.fillStyle = 'rgba(20,20,20,.4)'; g.fillRect(0, y - 2, W, 5); h.fillStyle = '#222'; h.fillRect(0, y - 3, W, 7); } for (let x = 96; x < W; x += 192) for (let y = 72; y < H; y += 144) { g.fillStyle = 'rgba(20,20,20,.5)'; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); h.fillStyle = '#111'; h.beginPath(); h.arc(x, y, 8, 0, 7); h.fill(); } for (let i = 0; i < 26; i++) { const x = rand(0, W), q = g.createLinearGradient(0, 0, 0, rand(200, H)); q.addColorStop(0, 'rgba(40,30,20,.3)'); q.addColorStop(1, 'rgba(40,30,20,0)'); g.fillStyle = q; g.fillRect(x, 0, rand(4, 26), H); } spk(12000, .16); }
+  const v = g.createRadialGradient(W / 2, H / 2, H * .4, W / 2, H / 2, W * .66); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.5)'); g.fillStyle = v; g.fillRect(0, 0, W, H); return { map: T(a, true), bump: T(b) };
 }
