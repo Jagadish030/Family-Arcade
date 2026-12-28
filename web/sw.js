@@ -2,7 +2,7 @@
    Pages, code and styles: network first, so an update shows up straight away; the saved copy is used offline.
    Files that never change (libraries, fonts, icons): cache first, so the second visit starts instantly.
    Bump VERSION when a file in vendor/ or fonts/ changes. */
-const VERSION = 'fa-3.0.0', CORE = 'core-' + VERSION, BIG = 'big-' + VERSION;
+const VERSION = 'fa-3.0.1', CORE = 'core-' + VERSION, BIG = 'big-' + VERSION;
 const CORE_FILES = ['./', 'index.html', 'play.html', 'tv.html', 'config.js', 'manifest.webmanifest', 'css/base.css', 'css/phone.css', 'css/tv.css', 'css/moves.css',
   'js/core/util.js', 'js/core/proto.js', 'js/core/art.js', 'js/core/catalog.js', 'js/core/transport.js', 'js/core/moves.js', 'js/core/style.js', 'js/phone/main.js', 'js/phone/motion.js', 'js/phone/touch.js',
   'vendor/peerjs.min.js', 'fonts/yatra-one.woff2', 'fonts/teko-400.woff2', 'fonts/teko-600.woff2', 'fonts/hind-500.woff2', 'fonts/hind-700.woff2', 'icons/icon-192.png'];

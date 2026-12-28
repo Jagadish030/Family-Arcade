@@ -59,8 +59,8 @@ export default async function create(ctx) {
 
   return {
     update(dt) {
-      if (phase === 'pick') { timerOn -= dt; ctx.hud.timer(timerOn); if (timerOn <= 0) choose(0); }
-      if (phase === 'draw') { left -= dt; ctx.hud.timer(left); if (!copy) letters(); if (left <= 0) finishRound(); }
+      if (phase === 'pick') { timerOn -= dt; ctx.hud.timer(timerOn, { aside: true }); if (timerOn <= 0) choose(0); }
+      if (phase === 'draw') { left -= dt; ctx.hud.timer(left, { aside: true }); if (!copy) letters(); if (left <= 0) finishRound(); }
       for (const p of ps) { const s = S.get(p), [ux, uy] = p.m.screen(false), q = st.at(ux, uy, 0), k = Math.min(1, dt * 24); s.x += (clamp(q.x, -BX, BX) - s.x) * k; s.y += (clamp(q.y, BY0, BY1) - s.y) * k; const on = can(p) && p.connected; if (s.cur && on) { s.cur.add(s.x, s.y); if (Math.random() < .3) st.particles.burst(V(s.x, s.y, .1), { n: 1, colors: [s.cur.hex], speed: 1.4, life: .5, gravity: -3 }); } const [sx, sy] = st.project(V(s.x, s.y, 0)); ctx.cursor(p, sx, sy, { size: s.cur ? .6 : .9, ring: !s.cur, dim: !on, hot: !!s.cur }); }
       if (play) { play.t += dt; const k = clamp(play.t / play.len, 0, 1); for (const s of S.values()) { const tot = s.strokes.reduce((a, q) => a + q.pts.length, 0); let n = Math.floor(tot * Math.min(1, k * 1.25)); for (const q of s.strokes) { q.show(Math.min(q.pts.length, Math.max(0, n))); n -= q.pts.length; } } const a = Math.sin(k * Math.PI) * .5; camera.position.set(Math.sin(a) * 13.4, 1 * Math.sin(k * 3.14), Math.cos(a) * 13.4 - Math.sin(k * 3.14) * 1.4); camera.lookAt(0, 0, 0); } else { camera.position.lerp(eye, Math.min(1, dt * 5)); camera.lookAt(0, 0, 0); }
       st.render(dt);

@@ -36,9 +36,9 @@ export class HUD {
   status(p, text, tone = '') { const c = this.chips.get(p); if (!c) return; c.st.textContent = text || ''; c.st.className = 'st ' + tone; }
   out(p, on = true) { const c = this.chips.get(p); if (c) c.chip.classList.toggle('out', on); }
   active(p) { for (const [q, c] of this.chips) c.chip.classList.toggle('turn', q === p); }
-  timer(sec, { label = '' } = {}) {
+  timer(sec, { label = '', aside = false } = {}) {
     if (sec == null) { this.timerEl && this.timerEl.remove(); this.timerEl = null; return; }
-    if (!this.timerEl) { this.timerEl = h('div.hud-timer', { html: starburstSVG('#e4007c', '#ffb000') }, h('b.num'), h('small')); this.el.append(this.timerEl); }
+    if (!this.timerEl) { this.timerEl = h('div.hud-timer', { html: starburstSVG('#e4007c', '#ffb000') }, h('b.num'), h('small')); this.el.append(this.timerEl); } this.timerEl.classList.toggle('aside', aside);
     const b = this.timerEl.querySelector('b'); const t = typeof sec === 'number' ? String(Math.max(0, Math.ceil(sec))) : String(sec);
     if (b.textContent !== t) { b.textContent = t; if (typeof sec === 'number' && !label && sec <= 5 && sec > 0) { this.timerEl.classList.remove('hot'); void this.timerEl.offsetWidth; this.timerEl.classList.add('hot'); audio.sfx('tick'); } }
     this.timerEl.querySelector('small').textContent = label;

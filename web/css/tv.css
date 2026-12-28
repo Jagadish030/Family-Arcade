@@ -338,3 +338,10 @@ body.calm *{animation-duration:.01ms!important}
 .letters { position: absolute; left: 50%; bottom: 1rem; transform: translateX(-50%); font: 600 4rem/1 Teko, sans-serif; letter-spacing: .06em; color: #fff; white-space: pre; background: rgba(8, 12, 24, .82); padding: .8rem 2.2rem .4rem; border-radius: .8rem; }
 .letters:empty { display: none; }
 .hud-moves.side{left:3rem;bottom:9rem;transform:none;animation:none;flex-direction:column;gap:1.2rem}
+
+/* short notes during play sit in the lower left corner, off the play field */
+.hud .hud-banner.mini,.hud .hud-timer~.hud-banner.mini,.hud .hud-top:empty~.hud-banner.mini,.hud .hud-top:empty~.hud-timer~.hud-banner.mini{top:auto;bottom:7.6rem;left:3rem;transform:none;animation:noteIn .35s var(--ease) both}
+.hud .hud-banner.mini.leave{animation:none;opacity:0;transition:opacity .3s}
+.hud .hud-banner.mini .bt{font-size:3.8rem}
+@keyframes noteIn{from{opacity:0;transform:translateX(-3rem)}to{opacity:1;transform:none}}
+.hud .hud-timer.aside{top:auto;left:3rem;bottom:1.2rem;margin:0;transform-origin:0 100%;scale:.86}
